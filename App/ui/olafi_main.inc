@@ -3,19 +3,31 @@
 #include "ui/olafi_vfo_icons.inc"
 #include "app/k10_aprs.h"
 
-/* Apply reverse video to the printed frequency, with a one-pixel margin.
- * The two small trailing digits exist only on the lower LCD page. */
-static void olafi_highlight_frequency_page(unsigned page)
+/* Outline the printed glyphs across LCD page boundaries. Fill each column
+ * between its first and last ink pixel so counters in 0 and 8 stay legible. */
+static void olafi_highlight_frequency(unsigned page, bool tall)
 {
-    uint8_t *pixels = gFrameBuffer[page];
-    unsigned left = 32, right = LCD_WIDTH;
-    while (left < right && !pixels[left]) ++left;
-    if (left == right) return;
-    while (!pixels[right - 1]) --right;
-
-    if (right < LCD_WIDTH) ++right;
-    for (unsigned x = left - 1; x < right; ++x)
-        pixels[x] ^= 0xff;
+    uint8_t *upper = gFrameBuffer[page];
+    uint8_t *lower = tall ? gFrameBuffer[page + 1u] : NULL;
+    unsigned previous = 0, current = 0;
+    for (unsigned x = 31; x < LCD_WIDTH; ++x) {
+        unsigned next = 0;
+        if (x + 1u < LCD_WIDTH) {
+            unsigned ink = upper[x + 1u];
+            if (lower) ink |= (unsigned)lower[x + 1u] << 8;
+            if (ink) {
+                /* Walk from the lowest set bit to the highest. */
+                for (unsigned bit = ink & -ink; bit <= ink; bit <<= 1)
+                    next |= bit;
+            }
+        }
+        /* A one-dot border around the silhouette, including the decimal dot. */
+        unsigned mask = previous | current | next | (current << 1) | (current >> 1);
+        upper[x] ^= (uint8_t)mask;
+        if (lower) lower[x] ^= (uint8_t)(mask >> 8);
+        previous = current;
+        current = next;
+    }
 }
 
 static void olafi_draw_vfo(unsigned v, uint8_t line, bool selected, bool active)
@@ -67,7 +79,7 @@ static void olafi_draw_vfo(unsigned v, uint8_t line, bool selected, bool active)
         if (gEeprom.CHANNEL_DISPLAY_MODE == MDF_NAME_FREQ) {
             sprintf(text, "%u.%05u", f / 100000u, f % 100000u);
             UI_PrintStringSmallNormal(text, 32, 127, line + 2u);
-            if (active) olafi_highlight_frequency_page(line + 2u);
+            if (active) olafi_highlight_frequency(line + 2u, false);
             return;
         }
     } else {
@@ -79,10 +91,7 @@ static void olafi_draw_vfo(unsigned v, uint8_t line, bool selected, bool active)
         } else {
             UI_PrintStringSmallNormal(text, 32, 0, line);
         }
-        if (active) {
-            olafi_highlight_frequency_page(line);
-            if (f < _1GHz_in_KHz) olafi_highlight_frequency_page(line + 1u);
-        }
+        if (active) olafi_highlight_frequency(line, f < _1GHz_in_KHz);
     }
 
     const char *mod = vfo->Modulation == MODULATION_FM ? "FM" :

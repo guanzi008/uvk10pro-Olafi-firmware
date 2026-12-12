@@ -42,12 +42,24 @@ def check(build):
         assert frame[other:other+384] == baseline[other:other+384]
         expected = bytearray(baseline[top:top+384])
         expected[14:27] = cpu.mem_read(r.sym[marker], 13)
-        for page in frequency_pages:
-            start = page*128
-            ink = [x for x in range(32,128) if expected[start+x]]
-            assert ink
-            for x in range(ink[0]-1, min(128, ink[-1]+2)):
-                expected[start+x] ^= 0xff
+        if frequency_pages:
+            first = frequency_pages[0]
+            height = len(frequency_pages)*8
+            silhouette = set()
+            for x in range(32,128):
+                ink = [y for y in range(height)
+                       if expected[(first + y//8)*128 + x] & (1 << (y%8))]
+                if ink:
+                    silhouette.update((x, y) for y in range(min(ink), max(ink)+1))
+            assert silhouette
+            outline = {(x+dx, y+dy) for x,y in silhouette
+                       for dx,dy in ((0,0),(-1,0),(1,0),(0,-1),(0,1))
+                       if 0 <= x+dx < 128 and 0 <= y+dy < height}
+            for x, y in outline:
+                expected[(first + y//8)*128+x] ^= 1 << (y%8)
+            # Preserve background inside the text bounds, including above dots.
+            width = max(x for x,y in outline) - min(x for x,y in outline) + 1
+            assert len(outline) < width * height
         assert frame[top:top+384] == expected, (v, marker, frequency_pages)
 
     middle = 4*128
@@ -117,6 +129,7 @@ def check(build):
         for mode, tuning, pages in (
             (name_freq, 14550000, (2,)), (name, 14550000, ()),
             (channel_only, 14550000, ()), (freq, 2950000, (0,1)),
+            (freq, 16795234, (0,1)), (freq, 11111111, (0,1)),
             (freq, 120050000, (0,)),
         ):
             r.call("RADIO_InitInfo", ee+vfo+v*size, v, tuning)
@@ -195,7 +208,7 @@ def check(build):
     state = 0
     r.hook("K10_GPS_State", lambda *_: cpu.reg_write(REGS[0], state))
     for state, label in enumerate(("已关闭", "启动中", "搜星中", "已定位")): expect(label)
-    print("ARM: installed Apps and GPS previews, frequency-only RX/TX highlights in all channel display modes, 13 Mooi segments and interleaved TX redraws passed")
+    print("ARM: installed Apps and GPS previews, contoured RX/TX digits in all channel display modes, 13 Mooi segments and interleaved TX redraws passed")
 
 
 if __name__ == "__main__":

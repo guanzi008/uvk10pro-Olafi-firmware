@@ -1,6 +1,6 @@
 # Olafi · UV-K10 Pro
 
-Olafi 是泉盛 UV-K10 Pro GPS＋短波版的固件。**v0.3.1 正式版**在主页只反白当前收发频率的数字，接收时显示 dBm 与 S 表，发射时保留连续的麦克风电平。应用列表显示已装数量，位置菜单预览 GPS 状态。短信与信道命名会列出同码拼音并反白当前读音，按 MENU 后用左右键切换。Olafi Studio 可通过 USB 备份出厂校准、刷写固件、安装应用和定制开机画面。
+Olafi 是泉盛 UV-K10 Pro GPS＋短波版的固件。**v0.3.2 正式版**在主页沿当前收发频率的数字轮廓反白，接收时显示 dBm 与 S 表，发射时保留连续的麦克风电平。应用列表显示已装数量，位置菜单预览 GPS 状态。短信与信道命名会列出同码拼音并反白当前读音，按 MENU 后用左右键切换。Olafi Studio 可通过 USB 备份出厂校准、刷写固件、安装应用和定制开机画面。
 
 [打开 Olafi Studio](https://iittu.github.io/uvk10pro-Olafi-firmware/) · [下载本版整包](https://iittu.github.io/uvk10pro-Olafi-firmware/Olafi-K10-Pro.zip) · [刷机、机身操作与构建说明](docs/olafi.md)
 
