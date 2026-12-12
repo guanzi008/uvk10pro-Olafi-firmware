@@ -5,6 +5,7 @@
 
 #define TLE_MAGIC 0x32454c54u
 struct catalogue { uint32_t magic, count; int32_t lat, lon, altitude; };
+struct radio_pair { uint32_t down, up; uint16_t tx_tone, reserved; };
 struct satellite {
     char name[20];
     uint32_t epoch;
@@ -81,19 +82,20 @@ __attribute__((section(".text.entry")))
 void app_main(const app_api_t *api)
 {
     A=api;
-    if (api->api_size < APP_API_SIZE_OLAFI_ORBIT || !A->orbit_read || !A->orbit_op) return;
+    if (api->api_size < APP_API_SIZE_OLAFI_TUNER || !A->sat_radio || !A->orbit_read || !A->orbit_op) return;
     struct catalogue cat={0};
     bool loaded=A->asset_read(0,&cat,sizeof(cat))==sizeof(cat) &&
-                cat.magic==TLE_MAGIC && cat.count && cat.count<=40;
+                cat.magic==TLE_MAGIC && cat.count && cat.count<=45;
     struct satellite sat={0};
+    struct radio_pair radio={0};
     float v[ORB_SLOTS]={0};
     uint8_t index=0, prev=APP_KEY_INVALID;
     uint32_t last=UINT32_MAX, tuned=0, tx_start=0, uplink=0, downlink=0;
     int elevation=0;
-    bool valid=false, transmitting=false, list=false, reload=true, released=false;
+    bool valid=false, transmitting=false, list=false, frequencies=false, reload=true, released=false;
     const char *status="";
     app_gps_position_t gps;
-    const uint32_t base_rx=A->rx_freq(), base_tx=A->tx_freq();
+    const uint32_t vfo_rx=A->rx_freq(), vfo_tx=A->tx_freq();
     A->audio_path(false);
     for (;;) {
         uint8_t key=A->get_key();
@@ -105,12 +107,16 @@ void app_main(const app_api_t *api)
                 index=(index+cat.count+A->nav_dir(key))%cat.count;
                 reload=true;
             } else if (key==APP_KEY_MENU) { list=!list; draw=true; }
+            else if (key==APP_KEY_F) { frequencies=!frequencies; list=false; draw=true; }
         }
         uint32_t now=A->utc_seconds(), ms=A->ticks_ms();
         if (reload || now!=last) {
             if (loaded && reload) {
                 if (A->asset_read(sizeof(cat)+index*sizeof(sat),&sat,sizeof(sat))!=sizeof(sat)) loaded=false;
                 sat.name[sizeof(sat.name)-1]=0;
+                unsigned pair_offset=sizeof(cat)+cat.count*sizeof(sat)+index*sizeof(radio);
+                if (A->asset_read(pair_offset,&radio,sizeof(radio))!=sizeof(radio) || !radio.down)
+                    radio=(struct radio_pair){vfo_rx,vfo_tx,UINT16_MAX,0};
             }
             reload=false; last=now; draw=true; valid=false;
             bool fix=A->gps_position(&gps);
@@ -133,27 +139,27 @@ void app_main(const app_api_t *api)
                     if (valid) {
                         elevation=(int)(v[ORB_ELEVATION]*572.9578f);
                         float ratio=v[ORB_RATE]/299792.458f;
-                        downlink=base_rx-(int)(ratio*(float)(int32_t)base_rx);
-                        uplink=base_tx+(int)(ratio*(float)(int32_t)base_tx);
+                        downlink=radio.down-(int)(ratio*(float)(int32_t)radio.down);
+                        uplink=radio.up+(int)(ratio*(float)(int32_t)radio.up);
                     } else status="Check LCD / TLE";
                 }
             }
         }
         bool visible=valid && A->orbit_op(OP_GE,v[ORB_ELEVATION],0);
-        bool tx_ok=visible && !list && A->tx_frequency_allowed(uplink);
+        bool tx_ok=visible && !list && radio.up && A->tx_frequency_allowed(uplink);
         if (transmitting && (key!=APP_KEY_PTT || !tx_ok || ms-tx_start>=30000)) {
             A->tx_end(); transmitting=false; tuned=0; draw=true;
         }
-        if (released && key==APP_KEY_PTT && prev!=key && tx_ok) {
-            A->tx_prepare(); tune(uplink); tuned=uplink; A->tx_mute(false);
+        if (released && key==APP_KEY_PTT && prev!=key && tx_ok && A->sat_radio(uplink,true,radio.tx_tone)) {
+            tune(uplink); tuned=uplink; A->tx_mute(false);
             A->tx_carrier(true); transmitting=true; tx_start=ms; draw=true;
         }
         if (transmitting && tuned!=uplink) {
             A->tx_carrier(false); tune(uplink); A->tx_carrier(true); tuned=uplink;
         } else if (!transmitting) {
-            uint32_t target=visible&&!list?downlink:base_rx;
-            if (tuned!=target) { tune(target); A->set_af(APP_AF_FM); tuned=target; }
-            A->audio_path(visible && !list && (key==APP_KEY_SIDE1 || A->rssi_dbm()>-113));
+            uint32_t target=visible&&!list?downlink:vfo_rx;
+            if (tuned!=target && A->sat_radio(target,false,0)) { tune(target); A->set_af(APP_AF_FM); tuned=target; }
+            A->audio_path(tuned==target && visible && !list && (key==APP_KEY_SIDE1 || A->rssi_dbm()>-113));
         }
         if (draw) {
             A->display_clear(); A->status_clear();
@@ -169,6 +175,12 @@ void app_main(const app_api_t *api)
                     A->print_normal(name,9,0,row*2);
                 }
                 A->print_tiny(">",1,2,false,true);
+            } else if (valid && frequencies) {
+                A->print_tiny("Downlink MHz",2,0,false,true);
+                A->draw_frequency(downlink,8,1);
+                A->print_tiny("Uplink MHz",2,24,false,true);
+                if (radio.up) A->draw_frequency(uplink,8,4);
+                else A->print_normal("RX only",8,0,4);
             } else if (valid) {
                 sky(v,visible);
                 number("EL deg",elevation/10,84,0);

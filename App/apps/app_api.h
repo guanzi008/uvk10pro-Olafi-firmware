@@ -554,6 +554,7 @@ typedef struct app_api {
     bool (*orbit_read)(uint16_t offset, uint8_t *data, uint8_t length);
     float (*orbit_op)(uint8_t op, float a, float b);
     void (*si_control)(unsigned op, struct app_si_receiver *state);
+    bool (*sat_radio)(uint32_t frequency, bool tx, uint16_t tone);
 #endif
 } app_api_t;
 #define APP_API_SIZE_K10 424u
@@ -561,6 +562,7 @@ typedef struct app_api {
 #define APP_API_SIZE_OLAFI_SMS 452u
 #define APP_API_SIZE_OLAFI_ORBIT 460u
 #define APP_API_SIZE_OLAFI_SI 464u
+#define APP_API_SIZE_OLAFI_TUNER 468u
 
 /* Serial ports and serial_ctl state bits (API level 3). */
 enum { APP_SERIAL_USB = 0, APP_SERIAL_KPLUG = 1 };
@@ -586,7 +588,7 @@ _Static_assert(offsetof(app_api_t, handoff) == 356u &&
 #if defined(ENABLE_K10) || defined(APP_K10)
                offsetof(app_api_t, ui_english) == APP_API_SIZE_K10 && offsetof(app_api_t, fm_shortcut) == 436u &&
                offsetof(app_api_t, utc_seconds) == 440u &&
-               offsetof(app_api_t, sms_history) == APP_API_SIZE_OLAFI && offsetof(app_api_t, orbit_read) == APP_API_SIZE_OLAFI_SMS && offsetof(app_api_t, si_control) == APP_API_SIZE_OLAFI_ORBIT && sizeof(app_api_t) == APP_API_SIZE_OLAFI_SI,
+               offsetof(app_api_t, sms_history) == APP_API_SIZE_OLAFI && offsetof(app_api_t, orbit_read) == APP_API_SIZE_OLAFI_SMS && offsetof(app_api_t, si_control) == APP_API_SIZE_OLAFI_ORBIT && offsetof(app_api_t, sat_radio) == APP_API_SIZE_OLAFI_SI && sizeof(app_api_t) == APP_API_SIZE_OLAFI_TUNER,
 #else
                sizeof(app_api_t) == 408u,
 #endif

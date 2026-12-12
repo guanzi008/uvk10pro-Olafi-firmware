@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {attachAssets, bootPicture, crc32, encodeText, makeContacts, makePass, readLosehuPass, view, writeLCD, writeStartup} from '../web/olafi.js';
 
-import {makeCatalogue} from '../web/tle.js';
+import {makeCatalogue,readLosehuCatalogue} from '../web/tle.js';
 
 // Fixed-width elements based on the upstream near-Earth SGP4 test cases.
 function line(s) {
@@ -21,9 +21,20 @@ assert.throws(()=>makeCatalogue(elements('06251').replace('139.1568','139.1567')
 assert.throws(()=>makeCatalogue(elements('06251')+'\n'+elements('06251')),/重复/);
 assert.throws(()=>makeCatalogue(elements('06251'),{lat:'0'}),/经纬度/);
 assert.equal(makeCatalogue(elements('06251')).length,80);
-assert.equal(makeCatalogue(Array.from({length:40},(_,i)=>elements(String(i).padStart(5,'0'))).join('\n')).length,2420);
-assert.throws(()=>makeCatalogue(Array.from({length:41},(_,i)=>elements(String(i).padStart(5,'0'))).join('\n')),/40/);
-if (process.argv[4]) writeFileSync(process.argv[4],cat);
+assert.equal(makeCatalogue(Array.from({length:45},(_,i)=>elements(String(i).padStart(5,'0'))).join('\n')).length,2720);
+assert.throws(()=>makeCatalogue(Array.from({length:46},(_,i)=>elements(String(i).padStart(5,'0'))).join('\n')),/45/);
+const configured = makeCatalogue('0 SAMPLE A\n'+elements('06251')+'\nSAMPLE B\n'+elements('22312'),
+  {lat:4,lon:-23,height:0},'06251,145.8,435,67\n22312,145.9,0');
+assert.equal(view(configured).getUint32(140,true),14580000);
+assert.equal(view(configured).getUint32(144,true),43500000);
+assert.equal(view(configured).getUint16(148,true),670);
+assert.equal(view(configured).getUint32(156,true),0);
+const image = new Uint8Array(0x20000).fill(255), off=0x1e200;
+const enc=new TextEncoder(); image.set(enc.encode('SAMPLE A\0'),off);
+const [a,b]=elements('06251').split('\n');image.set(enc.encode(a+b),off+9);
+view(image).setUint16(off+147,670,true);view(image).setUint32(off+151,43500000,true);view(image).setUint32(off+155,14580000,true);
+assert.deepEqual(readLosehuCatalogue(image,{lat:0,lon:0}),makeCatalogue('SAMPLE A\n'+elements('06251'), {lat:0,lon:0}, '06251,145.8,435,67'));
+if (process.argv[4]) writeFileSync(process.argv[4],configured);
 
 const data = Uint8Array.from(readFileSync(process.argv[2]));
 const base = 0x102000;

@@ -110,10 +110,13 @@ def check(build, catalogue):
     stub("app_tx_frequency_allowed",lambda *_: 0)
     stub("app_rssi_dbm",lambda *_: -121)
     labels.clear()
-    keys.extend([19,10,19,12,19,10,19,13])
+    keys.extend([19,10,19,12,19,10,19,15,19,15,19,13])
     run("olafi_sat")
     assert {"SAMPLE A","SAMPLE B","EL deg","AZ deg","km"}<=set(labels),labels
     assert labels.count("EL deg")>=2
+    assert {"Uplink MHz","RX only"}<=set(labels),labels
+    actual=registers[0x38] | (registers[0x39]<<16)
+    assert abs(actual-14590000)<1000, actual
     png(build/"screens"/"olafi-satellite.png",screen.frame())
     # Keep receiver sequencing and decoding in the ELF. Supply a simulated
     # Si4732 GET_REV, tune, RSQ and RDS responses at the I2C boundary.

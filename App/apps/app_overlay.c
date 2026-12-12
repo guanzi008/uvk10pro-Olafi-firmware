@@ -1143,6 +1143,30 @@ static bool app_tx_frequency_allowed(uint32_t frequency_10hz)
 {
     return TX_freq_check(frequency_10hz) == 0 && app_tx_state() == 0;
 }
+/* Stage a single satellite frequency in RAM, including K10's calibrated
+ * front end and PA settings. Do not change the saved VFO or key the PA. */
+static bool app_sat_radio(uint32_t freq, bool tx, uint16_t tone)
+{
+    if (!tx) {
+        if (RX_freq_check(freq)) return false;
+        BK4819_PickRXFilterPathBasedOnFrequency(freq);
+        return true;
+    }
+    if (!app_tx_frequency_allowed(freq)) return false;
+    VFO_Info_t staged=*gTxVfo;
+    FREQ_Config_t channel=*staged.pTX;
+    channel.Frequency=freq;
+    staged.pTX=&channel;
+    if (tone!=UINT16_MAX) channel.CodeType=CODE_TYPE_OFF;
+    RADIO_ConfigureSquelchAndOutputPower(&staged);
+    VFO_Info_t *saved=gCurrentVfo;
+    gCurrentVfo=&staged;
+    RADIO_PrepareTx();
+    gCurrentVfo=saved;
+    if (tone && tone<=2541u) BK4819_SetCTCSSFrequency(tone);
+    return true;
+}
+
 #endif
 static void     app_tx_tone(uint16_t hz) { BK4819_TransmitTone(false, hz); }
 static void     app_tx_mute(bool on)     { if (on) BK4819_EnterTxMute(); else BK4819_ExitTxMute(); }
@@ -1653,6 +1677,7 @@ static const app_api_t app_api = {
     .fm_shortcut      = &fm_shortcut,
 #ifdef ENABLE_OLAFI
     .si_control = app_si_control,
+    .sat_radio = app_sat_radio,
     .sms_history = &gOlafiMailbox,
     .orbit_read = app_orbit_read,
     .orbit_op = orbit_operation,

@@ -97,10 +97,11 @@
         <h2>多普勒与 MDC1200</h2>
         <div class="fields">
           <label>卫星数据<input id="pass" type="file" accept=".tle,.txt,.bin,.json"></label>
+          <label>各星频率（可选）<textarea id="sat-frequencies" rows="2" placeholder="卫星编号,下行 MHz,上行 MHz,发射亚音 Hz"></textarea></label>
           <label>备用观测站纬度<input id="site-lat" type="number" min="-90" max="90" step="any" placeholder="优先使用手台定位"></label>
           <label>备用观测站经度<input id="site-lon" type="number" min="-180" max="180" step="any"></label>
           <label>备用观测站海拔（米）<input id="site-height" type="number" min="-500" max="10000" value="0"></label>
-          <p class="note">可导入包含 1–40 颗近地卫星的 TLE 文本。机上打开「卫星跟踪」，左右换星，MENU 切换列表与方位图。过境 JSON 和 losehu EEPROM 镜像仍可用 SatPass 打开。</p>
+          <p class="note">可导入包含 1–45 颗近地卫星的 TLE 文本。可同时导入 losehu 多普勒 EEPROM 中的轨道和频率。单独导入 TLE 时，未配频率的卫星使用当前 VFO，上行填 0 则只收。机上打开「卫星跟踪」，左右换星，MENU 切换列表与方位图，# 查看上下行频率。旧逐点过境表仍可用 SatPass 打开。</p>
           <label>本机 MDC ID<input id="mdc-own" placeholder="0000 关闭 PTT 首尾码" maxlength="4"></label>
           <label>MDC 联系人<textarea id="contacts" rows="3" placeholder="1234,联系人甲"></textarea></label>
           <p class="note">每行一个联系人，格式为四位十六进制 ID、英文逗号、姓名。在机身菜单选「信令」打开 MDC1200。</p>
