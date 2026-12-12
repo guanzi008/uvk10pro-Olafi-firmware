@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 APPS = ROOT / "App/apps"
 BUILD = ROOT / "build/Olafi"
 DEFAULT = ["olafi_sms", "olafi_mdc", "olafi_sat", "siradio"]
-LABELS = {"olafi_sms": "losehu 短信", "olafi_mdc": "MDC1200 信令",
+LABELS = {"olafi_sms": "Olafi 短信", "olafi_mdc": "MDC1200 信令",
           "olafi_passes": "过境表跟踪", "olafi_sat": "多星 TLE 与方位图", "siradio": "Si4732 短波与广播"}
 
 
@@ -62,8 +62,16 @@ def build_apps(workers):
     return serializable
 
 
+def check_brand(path, data):
+    for name in ("F4HWN", "losehu", "F0HWN", "F0C", "TonTo", "Egzumer", "Base F4"):
+        for encoding in ("ascii", "utf-16le"):
+            if name.lower().encode(encoding) in data.lower():
+                raise ValueError(f"{path.name} contains a legacy firmware identity: {name}")
+
+
 def artifact(path, output):
     data = path.read_bytes()
+    check_brand(path, data)
     target = output / path.name
     target.parent.mkdir(exist_ok=True, parents=True)
     target.write_bytes(data)
@@ -88,7 +96,7 @@ def package(output, screenshot):
         raise ValueError("Invalid K10 vector table or image size")
     labelled = BUILD / "Olafi-K10-Pro.bin"
     shutil.copyfile(image, labelled)
-    manifest = {"target": "UV-K10 Pro GPS + SW", "version": "v0.2.2-dev",
+    manifest = {"target": "UV-K10 Pro GPS + SW", "version": "v0.2.3-dev",
                 "commit": git("rev-parse", "HEAD"), "firmware": artifact(labelled, output),
                 "lcd": artifact(BUILD / "OlafiLCD.bin", output), "defaultApps": DEFAULT, "beam": True, "apps": []}
     for info in result:

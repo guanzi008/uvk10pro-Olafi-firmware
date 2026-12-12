@@ -8,7 +8,7 @@ static const region_t regions[] = {
     {"Stock channels", "000000..00FFFF", UINT32_MAX},
     {"Calibration",    "020000..020FFF", 0x20000},
     {"Stock SSB patch","0A0000..0A3DD7", 0xA0000},
-    {"TonTo bank 0",   "0C0000..0CFFFF", 0xC0000},
+    {"Olafi bank 0",   "0C0000..0CFFFF", 0xC0000},
     {"App slots 0-44", "1A2000..1FBFFF", 0x1A2000},
     {"Font slot 45",   "1FC000..1FDFFF", 0x1FC000},
     {"Reserved",       "1FE000..1FEFFF", 0x1FE000},

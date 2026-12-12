@@ -1,6 +1,7 @@
+import {supportsRuntime} from '../web/radio.js';
 import assert from 'node:assert/strict';
 import {readFileSync,writeFileSync} from 'node:fs';
-import {attachAssets, bootPicture, crc32, encodeText, makeContacts, makePass, readLosehuPass, view, writeLCD, writeStartup} from '../web/olafi.js';
+import {attachAssets, bootPicture, logoRect, crc32, encodeText, makeContacts, makePass, readLosehuPass, view, writeLCD, writeStartup} from '../web/olafi.js';
 
 import {makeCatalogue,readLosehuCatalogue} from '../web/tle.js';
 
@@ -85,6 +86,13 @@ assert.equal(crc32(new TextEncoder().encode('123456789')), 0xcbf43926);
 assert.deepEqual([...encodeText('中A', 4)], [0xd6, 0xd0, 65, 0]);
 assert.throws(() => encodeText('中文', 3));
 assert.throws(() => encodeText('🛰', 16));
+assert.ok(supportsRuntime('Olafi v0.2.3') && supportsRuntime('F4HWN v7.0.0'));
+assert.ok(!supportsRuntime('Olafi') && !supportsRuntime('8.01.49'));
+assert.deepEqual(logoRect(128,64,100), [0,0,128,64]);
+assert.deepEqual(logoRect(128,64,90), [0,3,128,58]);
+assert.deepEqual(logoRect(200,200,90), [32,3,64,58]);
+assert.deepEqual(logoRect(320,80,90), [0,17,128,29]);
+assert.deepEqual(logoRect(60,180,110), [54,0,19,64]);
 const bitmap = new Uint8ClampedArray(128 * 64 * 4).fill(255);
 bitmap.fill(0, 4 * (128 * 9 + 3), 4 * (128 * 9 + 3) + 3);
 const packed = bootPicture({data: bitmap});
@@ -96,6 +104,9 @@ await writeStartup({logicalWrite: async (address, src) => logical.set(src, addre
 assert.deepEqual(logical.subarray(0xa0c8, 0xa0cc), encodeText('中国', 4));
 assert.equal(view(logical).getUint32(0xc004, true), crc32(packed));
 assert.deepEqual(logical.slice(0xc008, 0xc408), packed);
+
+assert.equal(new TextDecoder().decode(logical.slice(0xc408,0xc40c)), 'OFT2');
+assert.equal(view(logical).getUint32(0xc40c,true), crc32(packed));
 
 const pass = makePass('SAT', 1800000000, 2, [[0, 14580000], [0, 14579999]]);
 assert.equal(view(pass).getUint32(28, true), 14580000);

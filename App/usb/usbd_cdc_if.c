@@ -38,6 +38,10 @@ static const uint8_t cdc_descriptor[] = {
     ///////////////////////////////////////
     /// string2 descriptor
     ///////////////////////////////////////
+#ifdef ENABLE_OLAFI
+    2 + 2 * (sizeof("Olafi K10 Pro") - 1), USB_DESCRIPTOR_TYPE_STRING,
+    'O',0,'l',0,'a',0,'f',0,'i',0,' ',0,'K',0,'1',0,'0',0,' ',0,'P',0,'r',0,'o',0,
+#else
     0x1C,                       /* bLength */
     USB_DESCRIPTOR_TYPE_STRING, /* bDescriptorType */
     'P', 0x00,                  /* wcChar0 */
@@ -53,6 +57,7 @@ static const uint8_t cdc_descriptor[] = {
     'E', 0x00,                  /* wcChar10 */
     'M', 0x00,                  /* wcChar11 */
     'O', 0x00,                  /* wcChar12 */
+#endif
     ///////////////////////////////////////
     /// string3 descriptor
     ///////////////////////////////////////

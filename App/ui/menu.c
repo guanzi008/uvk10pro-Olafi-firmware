@@ -737,7 +737,11 @@ static void UI_MENU_DrawCategories(void)
 
     sprintf(str, "%02u", UI_MENU_CategoryItemCount(gCatOrder[cur]));
     UI_PrintString(str, x1, x2, 1, 8);
+#ifdef ENABLE_OLAFI
+    ZH_Draw(LCD_STR("items", "项"), x1, x2, 36, 6);
+#else
     UI_PrintStringSmallNormal(LCD_STR("items", "项"), x1, x2, 5);
+#endif
 
     ST7565_BlitFullScreen();
 }
@@ -1665,8 +1669,13 @@ void UI_DisplayMenu(void)
             if (page == p++) {
                 // Page 0: firmware identity.
 #ifdef ENABLE_FEAT_F4HWN
+#ifdef ENABLE_OLAFI
+                strcpy(String, OLAFI_NAME "\n" OLAFI_VERSION);
+                UI_PrintStringSmallNormal("UV-K10 Pro", menu_item_x1 - 1, menu_item_x2, 6);
+#else
                 sprintf(String, "%s\n%s", AUTHOR_STRING_2, DISPLAY_VERSION_STRING_2);
                 UI_PrintStringSmallNormal(Edition, menu_item_x1 - 1, menu_item_x2, 6);
+#endif
 #ifdef ENABLE_FEAT_F4HWN_MULTIBOOT
                 /* Two 3x5 inverse-capsule labels on one line (scan-list "label"
                  * style): the running firmware slot (M = Main) and the active

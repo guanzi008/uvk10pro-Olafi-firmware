@@ -39,10 +39,10 @@ UI = [
 MENU = ["Call", "SSID", "Lat", "Lon", "Path", "Symbol", "Comm."]
 PATHS = ["DIRECT", "WIDE1-1", "WIDE1-1,WIDE2-1", "ARISS"]   # APRS TX path order
 PRESETS = [
-    ("PORTABLE", "Portable, UV-K5/K1 F4HWN firmware (github.com/armel)"),
-    ("MOBILE", "Mobile, UV-K5/K1 F4HWN firmware (github.com/armel)"),
-    ("QRP", "QRP, UV-K5/K1 F4HWN firmware (github.com/armel)"),
-    ("TEST", "APRS test, UV-K5/K1 F4HWN firmware (github.com/armel)"),
+    ("PORTABLE", "Portable, Olafi UV-K10 Pro"),
+    ("MOBILE", "Mobile, Olafi UV-K10 Pro"),
+    ("QRP", "QRP, Olafi UV-K10 Pro"),
+    ("TEST", "APRS test, Olafi UV-K10 Pro"),
 ]
 PRESET_NAMES = ["CUSTOM"] + [name for name, _ in PRESETS]
 

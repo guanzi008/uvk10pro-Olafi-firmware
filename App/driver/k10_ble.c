@@ -293,7 +293,11 @@ void K10_BLE_Service10ms(void)
     if (gNameDue) {                     /* stock answers 0x0320 with the advertised name */
         gNameDue = false;
         uint8_t m[24] = { 0x21, 0x03, 20, 0 };
+#ifdef ENABLE_OLAFI
+        memcpy(m + 4, "UV-K10Pro-Olafi", sizeof("UV-K10Pro-Olafi"));
+#else
         memcpy(m + 4, "UV-K10Pro-F4HWN", 15);
+#endif
         K10_BLE_SendFrame(m, sizeof(m));
     }
 

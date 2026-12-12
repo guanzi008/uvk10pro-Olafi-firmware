@@ -54,7 +54,11 @@ static const char gUiText[UI_TEXT_COUNT][UI_TEXT_SIZE] FW_ASSET = {
     [UI_TEXT_SCANNER_FREQ_UNKNOWN] = LCD_LABEL(L_FREQ_ALT217, "Freq:---.-----", "频率:---.-----"),
     [UI_TEXT_SCANNER_TONE_UNKNOWN] = LCD_LABEL(L_TONE, "Tone:---", "亚音:---"),
     [UI_TEXT_SCANNER_TONE_NONE]    = LCD_LABEL(L_TONE_NONE, "Tone:None", "亚音:无"),
+#ifdef ENABLE_OLAFI
+    [UI_TEXT_APP_TITLE]            = LCD_LABEL(L_F4HWN_APPS, "Olafi Apps", "应用列表"),
+#else
     [UI_TEXT_APP_TITLE]            = LCD_LABEL(L_F4HWN_APPS, "F4HWN APPS", "应用列表"),
+#endif
     [UI_TEXT_APP_ERROR]            = LCD_LABEL(L_APP_ERROR, "APP ERROR", "应用错误"),
     [UI_TEXT_PRESS_ANY_KEY]        = LCD_LABEL(L_PRESS_ANY_KEY, "Press any key", "按任意键"),
     [UI_TEXT_NO_APPS]              = LCD_LABEL(L_NO_APPS, "NO APPS", "无应用"),
