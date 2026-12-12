@@ -211,6 +211,7 @@ enum {
 
 struct olafi_mailbox;
 struct app_si_receiver;
+struct olafi_ime;
 typedef struct app_api {
     /* Fixed four-byte prefix; services remain naturally pointer-aligned. */
     uint8_t   abi_major;            /* == APP_ABI_MAJOR                         */
@@ -555,6 +556,9 @@ typedef struct app_api {
     float (*orbit_op)(uint8_t op, float a, float b);
     void (*si_control)(unsigned op, struct app_si_receiver *state);
     bool (*sat_radio)(uint32_t frequency, bool tx, uint16_t tone);
+    int (*ime_key)(struct olafi_ime *, unsigned);
+    void (*ime_draw)(const struct olafi_ime *, unsigned);
+    bool (*ime_available)(void);
 #endif
 } app_api_t;
 #define APP_API_SIZE_K10 424u
@@ -563,6 +567,7 @@ typedef struct app_api {
 #define APP_API_SIZE_OLAFI_ORBIT 460u
 #define APP_API_SIZE_OLAFI_SI 464u
 #define APP_API_SIZE_OLAFI_TUNER 468u
+#define APP_API_SIZE_OLAFI_IME 480u
 
 /* Serial ports and serial_ctl state bits (API level 3). */
 enum { APP_SERIAL_USB = 0, APP_SERIAL_KPLUG = 1 };
@@ -588,7 +593,7 @@ _Static_assert(offsetof(app_api_t, handoff) == 356u &&
 #if defined(ENABLE_K10) || defined(APP_K10)
                offsetof(app_api_t, ui_english) == APP_API_SIZE_K10 && offsetof(app_api_t, fm_shortcut) == 436u &&
                offsetof(app_api_t, utc_seconds) == 440u &&
-               offsetof(app_api_t, sms_history) == APP_API_SIZE_OLAFI && offsetof(app_api_t, orbit_read) == APP_API_SIZE_OLAFI_SMS && offsetof(app_api_t, si_control) == APP_API_SIZE_OLAFI_ORBIT && offsetof(app_api_t, sat_radio) == APP_API_SIZE_OLAFI_SI && sizeof(app_api_t) == APP_API_SIZE_OLAFI_TUNER,
+               offsetof(app_api_t, sms_history) == APP_API_SIZE_OLAFI && offsetof(app_api_t, orbit_read) == APP_API_SIZE_OLAFI_SMS && offsetof(app_api_t, si_control) == APP_API_SIZE_OLAFI_ORBIT && offsetof(app_api_t, sat_radio) == APP_API_SIZE_OLAFI_SI && offsetof(app_api_t, ime_key) == APP_API_SIZE_OLAFI_TUNER && sizeof(app_api_t) == APP_API_SIZE_OLAFI_IME,
 #else
                sizeof(app_api_t) == 408u,
 #endif

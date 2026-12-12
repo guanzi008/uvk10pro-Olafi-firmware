@@ -44,14 +44,15 @@ def check(build, catalogue):
     stub("BK4819_WriteRegister", lambda reg,v,*_: registers.update({reg:v}))
     for index in range(12):
         inverted=bool(index%2)
-        frame=b"MS"+("FROM%02d"%index).encode().ljust(30,b"\0")+b"ID0"+bytes(16)+b"#"
+        msg = ("收件11" if index == 11 else "FROM%02d" % index).encode("gb2312")
+        frame=b"MS"+msg.ljust(30,b"\0")+b"ID0"+bytes(16)+b"#"
         fifo.extend(v^(65535 if inverted else 0) for v in struct.unpack("<26H",frame))
         irq.extend([2]+[4096]*24+[8192])
         screen.call("CheckRadioInterrupts")
         assert not irq and not fifo
     mailbox=bytes(cpu.mem_read(screen.sym["gOlafiMailbox"],323))
     assert mailbox[-3:]==bytes((2,10,10))
-    assert mailbox[32:39]==b"<FROM11"
+    assert mailbox[32:39]=="<收件11".encode("gb2312")
 
     # Enter through the panel, visit every public category, then launch Apps.
     apps, key, tools, all_items, service, back = layout(build, [
@@ -91,9 +92,9 @@ def check(build, catalogue):
     # Execute the compiled FAP1 payload with its linked firmware API. Real text
     # drawing, packed resources, orbit operators and overlay math run as Thumb.
     def string(address):
-        return bytes(cpu.mem_read(address,60)).split(b"\0")[0].decode("ascii",errors="replace")
+        return bytes(cpu.mem_read(address,60)).split(b"\0")[0].decode("gb2312",errors="replace")
     labels=[]
-    for symbol in ("UI_PrintStringSmallNormal","GUI_DisplaySmallest"):
+    for symbol in ("UI_PrintStringSmallNormal","GUI_DisplaySmallest","ZH_Draw"):
         addr=screen.sym[symbol]&~1
         def trace(cpu,address,size,data):
             labels.append(string(cpu.reg_read(REGS[0])))
@@ -117,8 +118,17 @@ def check(build, catalogue):
 
     keys.extend([19,13,19,13])  # history -> welcome -> exit
     run("olafi_sms")
-    assert "FROM11" in labels and screen.byte("gOlafiMailbox") == ord("<")
+    assert "收件11" in labels and screen.byte("gOlafiMailbox") == ord("<")
     assert cpu.mem_read(screen.sym["gOlafiMailbox"]+322,1)[0]==0
+
+    # Enter the SMS composer, select the second reading on 26 (ao), commit
+    # the first character, delete it whole, then compose zhong and display it.
+    def taps(seq):
+        return [event for key in seq for event in (19, key)]
+    labels.clear()
+    keys.extend(taps([10,2,6,10,10,1,15,9,4,6,6,4,10,10,1,13,13]))
+    run("olafi_sms")
+    assert "袄" in labels and "中" in labels and "袄中" not in labels
 
     def asset(offset,dest,n,*_):
         part=assets[offset:offset+n]

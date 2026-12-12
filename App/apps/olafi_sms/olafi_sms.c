@@ -2,6 +2,8 @@
  * SPDX-License-Identifier: Apache-2.0 */
 #include "../olafi_fsk.h"
 #include "history.h"
+#include "../../ui/olafi_ime.h"
+#include <string.h>
 
 #define RX_BYTES 54u
 #define TAP_TIME 700u
@@ -15,15 +17,17 @@ static bool send(const app_api_t *api, const char *text)
 
 static void lines(const app_api_t *api, const char *text)
 {
-    char line[18];
-    unsigned count = 0;
-    while (count < sizeof(line) - 1u && text[count]) {
-        line[count] = text[count];
-        ++count;
+    char line[21];
+    unsigned n = 0;
+    while (text[n]) {
+        unsigned bytes = (uint8_t)text[n] >= 0x80 ? 2 : 1;
+        if (n + bytes > 20) break;
+        n += bytes;
     }
-    line[count] = 0;
-    api->print_normal(line, 2, 0, 2);
-    if (text[count]) api->print_normal(text + count, 2, 0, 3);
+    memcpy(line, text, n);
+    line[n] = 0;
+    api->ui_text_at(line, 2, 0, 0, 6);
+    if (text[n]) api->ui_text_at(text + n, 2, 0, 12, 6);
 }
 
 __attribute__((section(".text.entry")))
@@ -36,6 +40,10 @@ void app_main(const app_api_t *api)
     uint8_t packet[RX_BYTES], last_key = APP_KEY_INVALID, tap_key = APP_KEY_INVALID;
     char draft[SMS_TEXT + 1] = {0};
     uint8_t length = 0, tap = 0, mode = 0, page = history->unread ? 2 : 0;
+    const bool has_ime = api->api_size >= APP_API_SIZE_OLAFI_IME && api->ime_key &&
+                         api->ime_draw && api->ime_available && api->ime_available();
+    OlafiIme ime = {0};
+    mode = has_ime ? 3 : 0;
     history->unread = 0;
     const char *status = "";
     static const char *const keys[10] = {
@@ -86,7 +94,16 @@ void app_main(const app_api_t *api)
 
         const uint8_t key = api->get_key();
         if (key != last_key && key < APP_KEY_INVALID) {
-            if (key == APP_KEY_EXIT) {
+            int input = 0;
+            if (page == 1 && mode == 3 && key != APP_KEY_STAR && key != APP_KEY_F)
+                input = api->ime_key(&ime, key);
+            if (input != 0) {
+                if (input > 0 && length + 2 <= SMS_TEXT) {
+                    draft[length++] = input >> 8;
+                    draft[length++] = input;
+                    draft[length] = 0;
+                } else if (input > 0) status = "30 byte limit";
+            } else if (key == APP_KEY_EXIT) {
                 if (!page) break;
                 page = 0;
             } else if (!page) {
@@ -112,10 +129,15 @@ void app_main(const app_api_t *api)
                 rx_count = 0;
                 tap_key = APP_KEY_INVALID;
             } else if (key == APP_KEY_STAR) {
-                mode = (uint8_t)((mode + 1u) % 3u);
+                memset(&ime, 0, sizeof(ime));
+                mode = (uint8_t)((mode + 1u) % (has_ime ? 4u : 3u));
                 tap_key = APP_KEY_INVALID;
             } else if (key == APP_KEY_F || key == APP_KEY_SIDE1) {
-                if (length) draft[--length] = 0;
+                if (ime.digits[0]) api->ime_key(&ime, APP_KEY_EXIT);
+                else if (length) {
+                    length -= (uint8_t)draft[length - 1] >= 0x80 ? 2 : 1;
+                    draft[length] = 0;
+                }
                 tap_key = APP_KEY_INVALID;
             } else if (key <= APP_KEY_9) {
                 if (mode == 2u) {
@@ -141,22 +163,31 @@ void app_main(const app_api_t *api)
         if (dirty) {
             dirty = false;
             api->display_clear();
-            api->print_normal(page == 1u ? "SMS / NEW" : page == 2u ? "SMS / HISTORY" : "SMS", 2, 0, 0);
+            if (page != 1 && !(page == 2 && history->count)) api->print_normal("SMS", 2, 0, 0);
             if (page == 1u) {
                 lines(api, draft);
-                api->print_normal(mode == 0u ? "* abc" : mode == 1u ? "* ABC" : "* 123", 2, 0, 4);
-                api->print_normal("M send  F delete", 2, 0, 5);
+                if (mode == 3u) {
+                    api->ime_draw(&ime, 24);
+                } else {
+                    api->print_normal(mode == 0u ? "* abc" : mode == 1u ? "* ABC" : "* 123", 2, 0, 4);
+                    api->print_normal("M send  F delete", 2, 0, 5);
+                }
             } else if (page == 2u && history->count) {
                 history->unread = 0;
                 const sms_message_t *rec = &history->records[sms_index(history, selected)];
                 const char mark[] = {rec->direction, 0};
-                api->print_normal(mark, 113, 0, 0);
+                api->print_normal(mark, 113, 0, 4);
                 lines(api, rec->text);
             } else {
                 api->print_normal("MENU new  UP history", 2, 0, 2);
                 api->print_normal(ack_auto ? "F  auto ACK on" : "F  auto ACK off", 2, 0, 3);
             }
-            api->print_normal(status, 2, 0, 6);
+            const char *hint = status;
+            if (page == 1 && mode == 3) {
+                if (ime.selecting) hint = "M:PY <>:page 1-6:pick";
+                else if (!status[0]) hint = "* mode  M/PTT send";
+            }
+            api->print_normal(hint, 2, 0, 6);
             api->blit_full();
         }
         api->backlight_update();

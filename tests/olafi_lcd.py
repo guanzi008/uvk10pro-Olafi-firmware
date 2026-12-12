@@ -85,13 +85,19 @@ def check(build, out):
             for y in range(12):
                 assert pixel(frame, x, y + 12) == glyph_pixel(raw, char, x, y), (char, x, y)
 
-    # Candidate order comes from the upstream spelling table.
-    code = 1
-    for digit in "94664":
-        code = (code << 3) | (int(digit) - 2)
-    candidates = screen.call("ZH_PinyinCandidates", code, 0, SCRATCH)
-    data = screen.cpu.mem_read(SCRATCH, candidates * 2)
-    assert candidates > 0 and "中" in b"".join(bytes(data[i:i + 2])[::-1] for i in range(0, len(data), 2)).decode("gb2312")
+    # Readings that share a keypad code remain distinct (an / ao).
+    screen.cpu.mem_write(SCRATCH, bytes(32))
+    def ime(key):
+        return screen.call("Olafi_IME_Key", SCRATCH, key)
+    ime(2); ime(6); ime(10)
+    assert bytes(screen.cpu.mem_read(SCRATCH + 7, 3)) == b"an\0"
+    ime(10)
+    assert bytes(screen.cpu.mem_read(SCRATCH + 7, 3)) == b"ao\0"
+    assert ime(1).to_bytes(2, "big").decode("gb2312") == "袄"
+    for key in (9,4,6,6,4,10,10): ime(key)
+    assert bytes(screen.cpu.mem_read(SCRATCH + 7, 6)) == b"zhong\0"
+    ime(11); ime(12)
+    assert ime(1).to_bytes(2,"big").decode("gb2312") == "中"
 
     offset, vfo_size, channel, dual, display_mode, name_freq = layout(build, [
         "offsetof(__typeof__(gEeprom),VfoInfo)", "sizeof(VFO_Info_t)",
@@ -172,7 +178,33 @@ def check(build, out):
     screen.nor[0x11004] ^= 1
     screen.call("UI_DisplayWelcome")
     assert screen.frame() != bitmap
-    print("Olafi LCD font vectors, Pinyin, dual VFO gutters, menu order and boot logo CRC passed")
+    # Work through the channel editor, confirm the save and reread the GB name.
+    rename = OlafiDisplay(build)
+    rename.nor[RESOURCE:RESOURCE+len(pack)] = pack
+    rename.call("ZH_RefreshLanguage")
+    rename.call("RADIO_SelectVfos")
+    rename.nor[:16] = struct.pack("<I",43880000) + bytes(12)
+    rename.nor[0x8000:0x8002] = bytes(2)
+    menu, category = layout(build, ["MENU_MEM_NAME", "CAT_CHANNELS"])
+    rename.set_byte("gMenuLevel",1)
+    rename.set_byte("gMenuCategory",category)
+    rename.call("UI_MENU_BuildView")
+    for i in range(rename.byte("gMenuListCount")):
+        rename.set_byte("gMenuCursor",i)
+        if rename.call("UI_MENU_GetCurrentMenuId") == menu: break
+    else: raise AssertionError("Channel rename absent")
+    def press(key, held=False):
+        rename.call("MENU_ProcessKeys",key,1,0)
+        if held: rename.call("MENU_ProcessKeys",key,1,1)
+        rename.call("MENU_ProcessKeys",key,0,int(held))
+    for key in (10,10,9,4,6,6,4,10,10,1,4,8,6,10,10,2): press(key)
+    assert bytes(rename.cpu.mem_read(rename.sym["edit"],4)) == "中国".encode("gb2312")
+    press(10,True); press(10)
+    assert rename.byte("gFlagAcceptSetting")
+    rename.call("MENU_AcceptSetting")
+    rename.call("SETTINGS_FetchChannelName", SCRATCH, 0)
+    assert bytes(rename.cpu.mem_read(SCRATCH,5)) == "中国".encode("gb2312")+b"\0"
+    print("LCD font, distinct readings, channel rename via keypad/save/readback, dual VFO, menu and logo CRC passed")
 
 
 if __name__ == "__main__":

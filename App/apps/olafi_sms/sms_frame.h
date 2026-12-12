@@ -29,6 +29,13 @@ static inline bool sms_decode(const uint8_t *packet, unsigned length, char text[
     unsigned i = 0;
     for (; i < SMS_TEXT && packet[2 + i]; ++i) {
         const uint8_t ch = packet[2 + i];
+        if (ch >= 0xa1 && ch <= 0xf7 && i + 1 < SMS_TEXT &&
+            packet[3+i] >= 0xa1 && packet[3+i] <= 0xfe) {
+            text[i] = ch;
+            ++i;
+            text[i] = packet[2+i];
+            continue;
+        }
         text[i] = ch >= 32u && ch <= 126u ? (char)ch : ' ';
         if (ch == 27u) text[i] = 27;
     }

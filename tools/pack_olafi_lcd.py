@@ -63,16 +63,20 @@ def label_pack():
 
 def pack(labels: bytes) -> tuple[bytes, int, int]:
     glyphs = lcd_glyphs((FONT / "gb2312.dat").read_bytes())
-    groups: dict[int, dict[str, None]] = {}
-    for line in (FONT / "pinyin.txt").read_text().splitlines():
-        spelling, characters = line.split()
-        group = groups.setdefault(keypad_code(spelling), {})
-        group.update(dict.fromkeys(characters))
-    index = bytearray()
-    candidates = bytearray()
-    for code, group in sorted(groups.items()):
-        index += GROUP.pack(code, len(candidates) // 2, len(group))
-        candidates += "".join(group).encode("gb2312")
+    # Keep separate readings for identical keypad sequences, as in the
+    # upstream PINYIN_CODE -> spelling -> six-character selection workflow.
+    letters = "abcdefghijklmnopqrstuvwxyz"
+    groups = sorted((keypad_code(spelling), spelling, chars) for spelling, chars in
+                    (line.split() for line in (FONT / "pinyin.txt").read_text().splitlines()))
+    index, candidates = bytearray(), bytearray()
+    for code, spelling, chars in groups:
+        variants = 0
+        for char in spelling:
+            digit = char.translate(KEYPAD)
+            variants = (variants << 2) | (letters.index(char) - letters.translate(KEYPAD).index(digit))
+        index += GROUP.pack(code, len(candidates) // 2, variants)
+        candidates += chars.encode("gb2312")
+    index += GROUP.pack(0xffffffff, len(candidates) // 2, 0)
     program = (FONT.parents[2] / "apps/olafi_sat/sgp4.ops").read_bytes()
     data = glyphs + index + candidates + program + labels
     assert len(data) + HEADER.size <= 33 * 4096
@@ -91,7 +95,7 @@ def main():
         f"#define OLAFI_GLYPH_BYTES {(FONT / 'gb2312.dat').stat().st_size}u\n"
         f"#define OLAFI_LABEL_COUNT {label_count}u\n"
         f"#define OLAFI_LABEL_OFFSET {len(data)-HEADER.size-len(labels)}u\n"
-        f"#define OLAFI_ORBIT_OFFSET {(FONT / 'gb2312.dat').stat().st_size + groups * GROUP.size + 2 * candidates}u\n"
+        f"#define OLAFI_ORBIT_OFFSET {(FONT / 'gb2312.dat').stat().st_size + (groups + 1) * GROUP.size + 2 * candidates}u\n"
         f"#define OLAFI_GROUPS {groups}u\n"
         f"#define OLAFI_CANDIDATES {candidates}u\n"
         f"#define OLAFI_PAYLOAD_BYTES {len(data) - HEADER.size}u\n"

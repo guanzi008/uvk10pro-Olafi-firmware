@@ -77,7 +77,7 @@ def check(build, journal):
     assert frame == r.nor[0xd1008:0xd1408]
     for y in range(64):
         for x in range(128):
-            border = 40 <= x < 88 and 8 <= y < 56 and not (42 <= x < 86 and 10 <= y < 54)
+            border = 40 <= x < 88 and 15 <= y < 48 and not (42 <= x < 86 and 17 <= y < 46)
             corners = (x < 3 or x > 122) and (y < 2 or y > 60)
             assert pixel(frame,x,y) == (border or corners), (x,y)
     print("Studio journal -> physical NOR -> cold settings -> LCD SPI passed all 8,192 pixels")

@@ -1718,6 +1718,11 @@ void APP_Update(void)
 
 void StopTransmitting(void) {
     ProcessKey(KEY_PTT, false, false);
+#ifdef ENABLE_OLAFI
+    /* A popup or a multi-key gesture can consume the UI release event. */
+    if (gCurrentFunction == FUNCTION_TRANSMIT && !gRTTECountdown_10ms)
+        APP_HandleEndTransmission();
+#endif
     gPttIsPressed = false;
     if (gKeyReading1 != KEY_INVALID)
         gPttWasReleased = true;
@@ -1756,29 +1761,53 @@ void CheckKeys(void)
 
 #ifdef ENABLE_FEAT_F4HWN
 #ifdef ENABLE_OLAFI
-    /* A side PTT owns both edges. An overlapping second PTT must be released
-     * before it can start another transmission, even with one-push enabled. */
+    static KEY_Code_t previousSide = KEY_INVALID, owner = KEY_INVALID;
+    static uint8_t hold;
     static bool inhibitMain, inhibitSide;
-    const bool side = (Key == KEY_SIDE1 && gEeprom.KEY_1_SHORT_PRESS_ACTION == ACTION_OPT_PTT_B) ||
-                      (Key == KEY_SIDE2 && gEeprom.KEY_2_SHORT_PRESS_ACTION == ACTION_OPT_PTT_B) ||
-                      (KEYBOARD_K10BeaconDown() && gEeprom.KEY_3_SHORT_PRESS_ACTION == ACTION_OPT_PTT_B);
-    if (side) Key = KEY_INVALID;
-    if (!isPressed) inhibitMain = false;
-    if (!side) inhibitSide = false;
-    if (gPttOnB && isPressed) inhibitMain = true;
-    if (!gPttOnB && side && (serialConfigInProgress || isPressed || gPttIsPressed ||
-                              gCurrentFunction == FUNCTION_TRANSMIT)) inhibitSide = true;
-    if (!gPttOnB && side && !inhibitSide) {
-        gPttDebounceCounter = 0;
-        gPttOnB = true;
+    if (KEYBOARD_K10BeaconDown()) Key = KEY_K10_SIDE3;
+    const KEY_Code_t physical = Key;
+    uint8_t tap = ACTION_OPT_NONE, longPress = ACTION_OPT_NONE;
+    switch (physical) {
+    case KEY_SIDE1: tap = gEeprom.KEY_1_SHORT_PRESS_ACTION; longPress = gEeprom.KEY_1_LONG_PRESS_ACTION; break;
+    case KEY_SIDE2: tap = gEeprom.KEY_2_SHORT_PRESS_ACTION; longPress = gEeprom.KEY_2_LONG_PRESS_ACTION; break;
+    case KEY_K10_SIDE3: tap = gEeprom.KEY_3_SHORT_PRESS_ACTION; longPress = gEeprom.KEY_3_LONG_PRESS_ACTION; break;
+    default: break;
     }
-    isPressed = !serialConfigInProgress && (gPttOnB ? side : isPressed && !inhibitMain);
-    if (gPttOnB && (!side || serialConfigInProgress) && !gPttIsPressed)
+    if (physical != previousSide) {
+        previousSide = physical;
+        hold = 0;
+        inhibitSide = false;
+    }
+    if (hold < 255) ++hold;
+    const bool immediate = tap == ACTION_OPT_PTT || tap == ACTION_OPT_PTT_B;
+    const bool delayed = longPress == ACTION_OPT_PTT || longPress == ACTION_OPT_PTT_B;
+    if (!isPressed) inhibitMain = false;
+    if (owner != KEY_INVALID && isPressed) inhibitMain = true;
+    if ((immediate || delayed) && owner != physical &&
+        (serialConfigInProgress || isPressed || gPttIsPressed || gCurrentFunction == FUNCTION_TRANSMIT))
+        inhibitSide = true;
+
+    bool side = immediate || (delayed && hold >= key_repeat_delay_10ms);
+    if (side || ((immediate || delayed) && inhibitSide)) {
+        /* The pending ordinary tap belongs to this same physical press. */
+        if (gKeyReading1 == physical) gKeyReading0 = gKeyReading1 = KEY_INVALID;
+        Key = KEY_INVALID;
+        if (side && owner == KEY_INVALID && !inhibitSide) {
+            owner = physical;
+            gPttDebounceCounter = 0;
+            gPttOnB = (immediate ? tap : longPress) == ACTION_OPT_PTT_B;
+        }
+    }
+    side = owner != KEY_INVALID && owner == physical;
+    isPressed = !serialConfigInProgress && (owner != KEY_INVALID ? side : isPressed && !inhibitMain);
+    if (owner != KEY_INVALID && !isPressed && !gPttIsPressed) {
+        owner = KEY_INVALID;
         gPttOnB = false;
+    }
 #endif
     if (gSetting_set_ptt_session
 #ifdef ENABLE_OLAFI
-        && !gPttOnB
+        && owner == KEY_INVALID
 #endif
     )
     {
@@ -1833,6 +1862,7 @@ void CheckKeys(void)
                     StopTransmitting();
 #ifdef ENABLE_OLAFI
                     if (serialConfigInProgress && side) inhibitSide = true;
+                    owner = KEY_INVALID;
                     gPttOnB = false;
 #endif
                 }
@@ -1967,16 +1997,13 @@ void APP_TimeSlice10ms(void)
         }
     }
 
+#ifndef ENABLE_OLAFI
     /* K10 Side Key 3 (stock "APRS POS"): short/long press customizable via
      * F3Shrt / F3Long (default: short = APRS beacon, long = APRS history);
      * F + Side3 opens the GNSS status page. */
     {
         static uint8_t beaconHeld;
-        const bool beacon = KEYBOARD_K10BeaconDown()
-#ifdef ENABLE_OLAFI
-            && gEeprom.KEY_3_SHORT_PRESS_ACTION != ACTION_OPT_PTT_B
-#endif
-            ;
+        const bool beacon = KEYBOARD_K10BeaconDown();
         if (gScreenToDisplay == DISPLAY_MAIN && gCurrentFunction != FUNCTION_TRANSMIT) {
             bool runSide3 = false;
             bool side3Long = false;
@@ -2039,6 +2066,8 @@ void APP_TimeSlice10ms(void)
             beaconHeld = 0;
         }
     }
+
+#endif
 
     /* gFlagPrepareTX is otherwise only acted on at the end of ProcessKey: the
      * beacon key, the periodic beacon, BLE 0x02DD and the TX calibration set
@@ -2808,7 +2837,11 @@ static void ProcessKey(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
         // locked: this block is also entered for the low battery popup, where
         // action keys must keep working as before
         const bool passActionKey = ((gSetting_set_lck & SET_LCK_ACTIONS) == 0 || !gEeprom.KEY_LOCK) &&
-                                   (Key == KEY_SIDE1 || Key == KEY_SIDE2 || (Key == KEY_MENU && bKeyHeld));
+                                   (Key == KEY_SIDE1 || Key == KEY_SIDE2 ||
+#ifdef ENABLE_OLAFI
+                                    Key == KEY_K10_SIDE3 ||
+#endif
+                                    (Key == KEY_MENU && bKeyHeld));
 
         if (Key == KEY_F) { // function/key-lock key
             if (!bKeyPressed)
@@ -2882,6 +2915,20 @@ static void ProcessKey(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
     if (bFlag) {
         goto Skip;
     }
+#ifdef ENABLE_OLAFI
+    if (Key == KEY_K10_SIDE3) {
+        if (gScreenToDisplay == DISPLAY_MAIN && gCurrentFunction != FUNCTION_TRANSMIT &&
+            bKeyHeld == bKeyPressed) {
+            if (gWasFKeyPressed && !bKeyHeld) {
+                HideFKeyIcon();
+                K10_GPS_Page();
+            } else {
+                ACTION_K10Side3(bKeyHeld);
+            }
+        }
+        goto Skip;
+    }
+#endif
 
     if (gCurrentFunction == FUNCTION_TRANSMIT) {
 #ifdef ENABLE_TX1750

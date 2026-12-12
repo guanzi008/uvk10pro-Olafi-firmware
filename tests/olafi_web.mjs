@@ -88,16 +88,27 @@ assert.throws(() => encodeText('中文', 3));
 assert.throws(() => encodeText('🛰', 16));
 assert.ok(supportsRuntime('Olafi v0.2.3') && supportsRuntime('F4HWN v7.0.0'));
 assert.ok(!supportsRuntime('Olafi') && !supportsRuntime('8.01.49'));
-assert.deepEqual(logoRect(128,64,100), [0,0,128,64]);
-assert.deepEqual(logoRect(128,64,90), [0,3,128,58]);
-assert.deepEqual(logoRect(200,200,90), [28,0,71,64]);
-assert.deepEqual(logoRect(320,80,90), [0,17,128,29]);
-assert.deepEqual(logoRect(60,180,110), [54,0,19,64]);
+// Emulate the rectangular LCD pixels measured on the panel. Rounding to one
+// dot is the only aspect error allowed after fitting any source orientation.
+for (const [w,h] of [[128,64],[200,200],[320,80],[60,180],[6016,4016]]) {
+  const [x,y,width,height] = logoRect(w,h,100);
+  assert.ok(Math.abs(height - width*h/w*0.685) <= Math.max(1,h/w));
+  assert.ok(x >= 0 && y >= 0 && Math.abs(128-2*x-width)<=1 && Math.abs(64-2*y-height)<=1);
+}
+assert.deepEqual(logoRect(6016,4016,100), [0,2,128,59]);
+assert.deepEqual(logoRect(200,200,100), [17,0,93,64]);
 const bitmap = new Uint8ClampedArray(128 * 64 * 4).fill(255);
 bitmap.fill(0, 4 * (128 * 9 + 3), 4 * (128 * 9 + 3) + 3);
 const packed = bootPicture({data: bitmap});
 assert.equal(packed[128 + 3], 2);
 assert.equal(packed.reduce((x, y) => x + y), 2);
+
+// A mid-grey photograph covers half the LCD with ink in photo mode.
+const grey = new Uint8ClampedArray(128 * 64 * 4).fill(128);
+for (let i = 3; i < grey.length; i += 4) grey[i] = 255;
+const dots = bootPicture({data: grey}, true);
+assert.equal(dots.reduce((n, b) => n + b.toString(2).replaceAll('0', '').length, 0), 4096);
+assert.ok(bootPicture({data: grey}, false).every(b => b === 0));
 
 const centered = centerInk(packed);
 assert.equal(centered.reduce((a,b) => a+b), 128);
@@ -134,11 +145,11 @@ assert.equal(new TextDecoder().decode(logical.slice(0xc408,0xc40c)), 'OFT2');
 assert.equal(view(logical).getUint32(0xc40c,true), crc32(packed));
 
 if (process.argv[5]) {
-  // Native-size, asymmetric four-corner target with a centered 48 × 48 square.
+  // Asymmetric corner markers and the 48 × 33 dot, physically square panel target.
   const rgba = new Uint8ClampedArray(128 * 64 * 4).fill(255);
   for (let y = 0; y < 64; y++) for (let x = 0; x < 128; x++) {
-    const outer = x >= 40 && x < 88 && y >= 8 && y < 56;
-    const inner = x >= 42 && x < 86 && y >= 10 && y < 54;
+    const outer = x >= 40 && x < 88 && y >= 15 && y < 48;
+    const inner = x >= 42 && x < 86 && y >= 17 && y < 46;
     if ((outer && !inner) || ((x < 3 || x > 122) && (y < 2 || y > 60)))
       rgba.fill(0, 4 * (128*y+x), 4 * (128*y+x) + 3);
   }

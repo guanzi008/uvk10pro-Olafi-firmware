@@ -155,6 +155,7 @@ enum {
  * from one base. The nonzero RNG seed stays separate to keep this in .bss. */
 #ifdef ENABLE_OLAFI
 #include "olafi_lcd.h"
+#include "ui/olafi_ime.h"
 #include "apps/olafi_sat/orbit_math.h"
 #include "ui/olafi_resources.h"
 static bool app_orbit_read(uint16_t offset, uint8_t *data, uint8_t length)
@@ -1678,6 +1679,9 @@ static const app_api_t app_api = {
 #ifdef ENABLE_OLAFI
     .si_control = app_si_control,
     .sat_radio = app_sat_radio,
+    .ime_key = Olafi_IME_Key,
+    .ime_draw = Olafi_IME_Draw,
+    .ime_available = ZH_PinyinAvailable,
     .sms_history = &gOlafiMailbox,
     .orbit_read = app_orbit_read,
     .orbit_op = orbit_operation,

@@ -44,6 +44,9 @@ enum KEY_Code_e {
     KEY_INVALID,
 #ifdef ENABLE_K10
     KEY_K10_AB, KEY_K10_VM, KEY_K10_BAND,
+#ifdef ENABLE_OLAFI
+    KEY_K10_SIDE3,
+#endif
 #endif
 };
 typedef enum KEY_Code_e KEY_Code_t;

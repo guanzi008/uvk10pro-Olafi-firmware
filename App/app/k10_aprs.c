@@ -384,15 +384,17 @@ static bool edit_text(const char *title, char *text, unsigned limit, const char 
     uint32_t at = 0;
     KEY_Code_t previous = KEY_INVALID;
     KEY_Code_t last = KEYBOARD_GetKey();
+#ifndef ENABLE_OLAFI
     UI_StatusClear();
     GUI_DisplaySmallest("APRS", 2, 1, true, true);
     ST7565_BlitStatusLine();
+#endif
     for (;;) {
         UI_DisplayClear();
         UI_PrintStringSmallBold(title, 0, 127, 0);
         unsigned first_row = 0;
 #ifdef ENABLE_K10_ZH
-        if (!LCD_IS_ENGLISH && n >= 54)
+        if (n >= 54)
             first_row = n / 18 - 2;
         char hint[32];
         sprintf(hint, "APRS  *:DEL  >:NEXT   %u/%u", n, limit);
@@ -406,28 +408,22 @@ static bool edit_text(const char *title, char *text, unsigned limit, const char 
             memcpy(line, text + start, take);
             line[take] = 0;
 #ifdef ENABLE_K10_ZH
-    if (!LCD_IS_ENGLISH) {
             ZH_Draw(line, 2, 0, 12 + (start / 18 - first_row) * 10, 6);
-    } else
-#endif
-    {
+#else
             UI_PrintStringSmallNormal(line, 2, 0, 1 + start / 18);
-    }
+#endif
         }
         /* Keep the insertion point visible even on an empty field. */
 #ifdef ENABLE_K10_ZH
-    if (!LCD_IS_ENGLISH) {
         unsigned cursor_y = 21 + (n / 18 - first_row) * 10;
         for (unsigned x = 0; x < 3; ++x)
             gFrameBuffer[cursor_y / 8][2 + (n % 18) * 6 + x] |= 1u << (cursor_y % 8);
         ZH_Draw(action, 0, 127, 44, 6);
-    } else
-#endif
-    {
+#else
         gFrameBuffer[1 + n / 18][2 + (n % 18) * FONT_SMALL_PITCH] |= 0x60;
         UI_PrintStringSmallNormal(LCD_STR("* Delete   > Next", "*删除  >下一字"), 0, 127, 5);
         UI_PrintStringSmallNormal(action, 0, 127, 6);
-    }
+#endif
         ST7565_BlitFullScreen();
         KEY_Code_t key = editor_key(&last);
         if (key == KEY_EXIT)

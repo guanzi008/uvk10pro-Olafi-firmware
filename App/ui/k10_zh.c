@@ -239,39 +239,11 @@ bool ZH_PinyinAvailable(void)
 #endif
 }
 
+#ifdef ENABLE_OLAFI
+#include "ui/olafi_ime.inc"
+#else
 unsigned __attribute__((noipa)) ZH_PinyinCandidates(uint32_t keys, unsigned skip, uint16_t out[ZH_CANDIDATES])
 {
-#ifdef ENABLE_OLAFI
-    if (!font_pack_ready)
-        return 0;
-    const uint32_t index = OLAFI_RES_BASE + OLAFI_RES_HEADER_SIZE + OLAFI_GLYPH_BYTES;
-    struct {
-        uint32_t code;
-        uint16_t start, count;
-    } group;
-    unsigned left = 0, right = OLAFI_GROUPS;
-    while (left < right) {
-        const unsigned middle = (left + right) / 2u;
-        PY25Q16_ReadBufferPhysical(index + middle * sizeof(group), &group, sizeof(group));
-        if (group.code < keys)
-            left = middle + 1;
-        else if (group.code > keys)
-            right = middle;
-        else {
-            if (skip >= group.count || group.start + group.count > OLAFI_CANDIDATES)
-                return 0;
-            const unsigned count = group.count - skip < ZH_CANDIDATES ?
-                                   group.count - skip : ZH_CANDIDATES;
-            uint8_t bytes[2 * ZH_CANDIDATES];
-            PY25Q16_ReadBufferPhysical(index + OLAFI_GROUPS * sizeof(group) + 2u * (group.start + skip),
-                                      bytes, count * 2u);
-            for (unsigned i = 0; i < count; ++i)
-                out[i] = (uint16_t)bytes[2u * i] << 8 | bytes[2u * i + 1u];
-            return count;
-        }
-    }
-    return 0;
-#else
     uint32_t addr = APP_SLOT_BASE(K10_FONT_SLOT) + APP_CODE_OFFSET + ZH_PINYIN_OFFSET;
     unsigned index = 0, found = 0;
     for (unsigned remaining = ZH_PINYIN_SIZE; remaining;) {
@@ -299,8 +271,8 @@ unsigned __attribute__((noipa)) ZH_PinyinCandidates(uint32_t keys, unsigned skip
         remaining -= size;
     }
     return found;
-#endif
 }
+#endif
 
 #ifdef ENABLE_OLAFI
 /* The English text lives in each fixed-width firmware table so a radio can

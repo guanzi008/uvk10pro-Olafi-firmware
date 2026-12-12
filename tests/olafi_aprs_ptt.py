@@ -78,7 +78,7 @@ def check(elf):
                                    "MENU_F1LONG", "MENU_F2LONG", "MENU_F3LONG", "MENU_MLONG"])
     for i, menu in enumerate(menu_ids):
         assert r.call("MENU_GetLimits", menu, 0x20005000, 0x20005004) == 0
-        assert struct.unpack("<i", r.cpu.mem_read(0x20005004, 4))[0] == (28 if i < 3 else 27)
+        assert struct.unpack("<i", r.cpu.mem_read(0x20005004, 4))[0] == (28 if i < 6 else 27)
     assert r.call("ACTION_IsAvailable", 28)
     ee = r.sym["gEeprom"]
     def store(addr, value):
@@ -136,6 +136,31 @@ def check(elf):
     ticks(2)
     assert not r.byte("gPttIsPressed")
     ticks()
+
+    for i, short in enumerate((k1, k2, k3), 1):
+        for action, expected in ((14,14550000), (28,43880000)):
+            store(ee + short, 0)
+            store(ee + short + 1, action)
+            put("gSetting_set_ptt_session", 1, "<B")
+            ticks(i, count=10)
+            ticks()
+            assert r.byte("gCurrentFunction") != 1
+            ticks(i, count=90)
+            assert r.byte("gCurrentFunction") == 1 and frequency() == expected
+            if action == 28:
+                put("gPttWasPressed", 1, "<B")  # UI consumes the next release
+            ticks(i, main=True)
+            ticks(main=True)
+            assert not r.byte("gPttIsPressed") and frequency() == 14550000
+            ticks()
+            assert r.byte("gSetting_set_ptt_session") == 1
+            put("gSetting_set_ptt_session", 0, "<B")
+            ticks(main=True)
+            assert r.byte("gCurrentFunction") == 1 and frequency() == 14550000
+            ticks()
+            assert r.byte("gCurrentFunction") != 1
+        store(ee + short, 28)
+        store(ee + short + 1, 0)
 
     for addr, blocked in ((b + mode, 1), (b + bcl, 1)):
         store(addr, blocked)

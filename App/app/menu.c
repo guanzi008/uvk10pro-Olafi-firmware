@@ -490,7 +490,7 @@ int MENU_GetLimits(uint8_t menu_id, int32_t *pMin, int32_t *pMax)
             //*pMin = 0;
             *pMax = SIDEFUNCTION_COUNT - 1;
 #ifdef ENABLE_OLAFI
-            if (menu_id != MENU_F1SHRT && menu_id != MENU_F2SHRT && menu_id != MENU_F3SHRT)
+            if (menu_id == MENU_MLONG)
                 *pMax = ACTION_OPT_PTT_B - 1;
 #endif
             break;
@@ -1492,10 +1492,15 @@ static bool MENU_IsEditingName() {
 
 #ifdef ENABLE_K10_ZH
 bool edit_pinyin;
+#ifdef ENABLE_OLAFI
+#include "ui/olafi_ime.h"
+OlafiIme edit_ime;
+#else
 char edit_pinyin_digits[7];
 uint16_t edit_candidates[ZH_CANDIDATES];
 uint8_t edit_candidate_count;
 static unsigned edit_candidate_page;
+#endif
 
 static unsigned name_char_size(unsigned index)
 {
@@ -1532,11 +1537,16 @@ static bool name_write(uint16_t ch)
 
 static void pinyin_clear(void)
 {
+#ifdef ENABLE_OLAFI
+    memset(&edit_ime, 0, sizeof(edit_ime));
+#else
     edit_pinyin_digits[0] = 0;
     edit_candidate_count = 0;
     edit_candidate_page = 0;
+#endif
 }
 
+#ifndef ENABLE_OLAFI
 static void pinyin_lookup(unsigned page)
 {
     uint32_t keys = 1;
@@ -1549,11 +1559,25 @@ static void pinyin_lookup(unsigned page)
     }
 }
 
+#endif
+
 static bool name_pinyin_key(KEY_Code_t key, bool pressed, bool held)
 {
     if (!MENU_IsEditingName() || gAskForConfirmation || !ZH_PinyinAvailable())
         return false;
+    #ifdef ENABLE_OLAFI
     if (key == KEY_F) {
+        if (pressed && !held) {
+            if (edit_ime.digits[0]) Olafi_IME_Key(&edit_ime, KEY_EXIT);
+            else name_write(0);
+            gRequestDisplayScreen = DISPLAY_MENU;
+        }
+        return true;
+    }
+    if (key == KEY_STAR) {
+#else
+    if (key == KEY_F) {
+#endif
         if (pressed && !held) {
             if (edit_pinyin) {
                 edit_pinyin = false;
@@ -1571,6 +1595,20 @@ static bool name_pinyin_key(KEY_Code_t key, bool pressed, bool held)
     if (!edit_pinyin)
         return false;
 
+#ifdef ENABLE_OLAFI
+    if (!edit_ime.digits[0] && (key == KEY_EXIT || key == KEY_MENU))
+        return false;
+    if (key > KEY_STAR) return false;
+    if (pressed == (key == KEY_MENU || key == KEY_EXIT) || held) return true;
+    int glyph = Olafi_IME_Key(&edit_ime, key);
+    if (glyph > 0) {
+        if (name_write(glyph)) edit_index += 2;
+        else gBeepToPlay = BEEP_500HZ_60MS_DOUBLE_BEEP_OPTIONAL;
+    } else if (glyph == 0) {
+        if (key == KEY_UP) name_cursor_left();
+        else if (key == KEY_DOWN && edit_index < 10) edit_index += name_char_size(edit_index);
+    }
+#else
     const unsigned len = strlen(edit_pinyin_digits);
     if (key == KEY_EXIT && !len)
         return false;
@@ -1621,6 +1659,7 @@ static bool name_pinyin_key(KEY_Code_t key, bool pressed, bool held)
             edit_pinyin_digits[len + 1] = 0;
         }
     }
+#endif
     gRequestDisplayScreen = DISPLAY_MENU;
     return true;
 }
