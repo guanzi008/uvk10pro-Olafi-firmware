@@ -23,32 +23,48 @@ export function packet(cmd,data,dialect){
   if(dialect!=='plain')payload.forEach((b,i)=>payload[i]=b^key[i%16]);
   return bytes([171,205],word(body.length),payload,[220,186]);
 }
+class SerialTimeoutError extends Error {
+  constructor() { super('串口应答超时'); }
+}
 class Link {
   constructor(port){this.port=port;this.buffer=new Uint8Array();this.reader=port.readable.getReader();this.writer=port.writable.getWriter();}
   async take(n,until){
     while(this.buffer.length<n){
       let timer;
       try{
-        const read=await Promise.race([this.reader.read(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('串口应答超时')),Math.max(0,until-Date.now()));})]);
+        const read=await Promise.race([this.reader.read(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new SerialTimeoutError()),Math.max(0,until-Date.now()));})]);
         check(!read.done,'对讲机已断开');this.buffer=bytes(this.buffer,read.value);
       }finally{clearTimeout(timer);}
     }
     const a=this.buffer.subarray(0,n);this.buffer=this.buffer.subarray(n);return a;
   }
-  async frame(dialect,until){
+  async frame(dialect,until,allowQueuedReplies=false){
     let prev=0;
     for(;;){const [b]=await this.take(1,until);if(prev===171&&b===205)break;prev=b;}
     const n=u16(await this.take(2,until),0);check(n>=4&&n<=512,'帧长度异常');
     const data=(await this.take(n+2,until)).slice();
-    if(dialect!=='plain')data.forEach((b,i)=>data[i]=b^key[i%16]);
+    // Normal-mode replies can outlive an open port. Their footer distinguishes
+    // plain replies from XOR replies even if the previous session used a different command dialect.
+    const encoded=allowQueuedReplies ? data[n]!==255||data[n+1]!==255 : dialect!=='plain';
+    if(encoded)data.forEach((b,i)=>data[i]=b^key[i%16]);
     check(equal(await this.take(2,until),[220,186])&&data[n]===255&&data[n+1]===255,'串口帧校验异常');
     const size=u16(data,2);check(size+4<=n&&size+5>=n,'应答长度异常');
     return [u16(data,0),data.subarray(4,4+size)];
   }
-  async send(cmd,data,dialect){await this.writer.write(packet(cmd,data,dialect));}
-  async ask(cmd,data,dialect='runtime'){
+  async send(cmd,data,dialect){
+    const frame=packet(cmd,data,dialect);
+    // Older firmware waits for another USB packet after a lone full-size OUT
+    // packet. One trailing byte makes that packet arrive without changing the frame.
+    await this.writer.write(cmd===0x02e2 && frame.length===64 ? bytes(frame,[0]) : frame);
+  }
+  async ask(cmd,data,dialect='runtime',matches=()=>true){
     await this.send(cmd,data,dialect);
-    const [rc,body]=await this.frame(dialect,Date.now()+6000);check(rc===cmd+1,'应答命令不匹配');return body;
+    const until=Date.now()+6000;
+    while(Date.now()<until){
+      const [rc,body]=await this.frame(dialect,until,true);
+      if(rc===cmd+1 && matches(body))return body;
+    }
+    throw new SerialTimeoutError();
   }
   async close(){try{await this.reader.cancel();}finally{this.reader.releaseLock();this.writer.releaseLock();await this.port.close();}}
 }
@@ -230,22 +246,21 @@ export async function install(port, components, progress, expectedVersion) {
   });
 }
 
-export async function withOlafi(port, work) {
+async function olafiSession(port, work) {
   const ts = id();
   return withPort(port, 65535, async link => {
     const hello = await link.ask(0x02bc, bytes(uint(ts), uint(Math.floor(Date.now() / 1000)), uint(0)), 'plain');
     check(hello.length === 36 && supportsRuntime(text(hello.slice(0, 16))), '请先刷写 Olafi 主固件');
-    const probe = await link.ask(0x02e2, bytes(uint(0x102000), word(0), word(0x100), uint(ts)), 'plain');
-    check(probe.length === 4 && u32(probe, 0) === 0x102000, 'Olafi USB 资源协议未通过握手');
+    const ackAt = addr => reply => reply.length === 4 && u32(reply, 0) === addr;
+    await link.ask(0x02e2, bytes(uint(0x102000), word(0), word(0x100), uint(ts)), 'plain', ackAt(0x102000));
 
     async function readPhysical(addr, size = 128) {
-      const reply = await link.ask(0x02c3, bytes(uint(addr), word(size), word(0), uint(ts)), 'plain');
-      check(u32(reply, 0) === addr && u16(reply, 4) === size && reply.length === size + 8, '资源读回地址或长度不匹配');
+      const reply = await link.ask(0x02c3, bytes(uint(addr), word(size), word(0), uint(ts)), 'plain',
+        body => body.length === size + 8 && u32(body, 0) === addr && u16(body, 4) === size);
       return reply.subarray(8);
     }
     async function writeResource(addr, chunk = new Uint8Array()) {
-      const reply = await link.ask(0x02e2, bytes(uint(addr), word(chunk.length), word(0), uint(ts), chunk), 'plain');
-      check(reply.length === 4 && u32(reply, 0) === addr, '资源写入未获设备确认');
+      await link.ask(0x02e2, bytes(uint(addr), word(chunk.length), word(0), uint(ts), chunk), 'plain', ackAt(addr));
     }
     await link.ask(0x0514, uint(ts));
     async function logicalRead(addr, size) {
@@ -261,4 +276,15 @@ export async function withOlafi(port, work) {
 
     return work({version: text(hello.slice(0, 16)), readPhysical, writeResource, logicalRead, logicalWrite});
   });
+}
+
+export async function withOlafi(port, work, onRetry) {
+  for (let retries = 0; ; retries++) {
+    try {
+      return await olafiSession(port, work);
+    } catch (error) {
+      if (!onRetry || !(error instanceof SerialTimeoutError) || retries === 2) throw error;
+      onRetry(retries + 1);
+    }
+  }
 }

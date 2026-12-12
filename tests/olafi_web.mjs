@@ -1,6 +1,6 @@
 import {releaseFile, releaseForRadio} from '../web/releases.js';
 import {sha} from '../web/backup.js';
-import {supportsRuntime} from '../web/radio.js';
+import {bytes, supportsRuntime, withOlafi} from '../web/radio.js';
 import assert from 'node:assert/strict';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {attachAssets, bootPicture, centerInk, logoRect, crc32, encodeText, makeContacts, makePass, readLosehuPass, view, writeLCD, writeStartup} from '../web/olafi.js';
@@ -40,6 +40,56 @@ assert.deepEqual(readLosehuCatalogue(image,{lat:0,lon:0}),makeCatalogue('SAMPLE 
 if (process.argv[4]) writeFileSync(process.argv[4],configured);
 
 const data = Uint8Array.from(readFileSync(process.argv[2]));
+// A delayed write ACK can be queued ahead of a new handshake, and an older
+// receiver waits for a second USB packet when a resource frame is 64 bytes.
+{
+  const testAddress = [0x10, 0x20, 0x10, 0];
+  const baseAddress = [0, 0x20, 0x10, 0];
+  const reply = (command, payload) => bytes(
+    [0xab, 0xcd, payload.length + 4, 0, command & 255, command >> 8, payload.length, 0],
+    payload, [255, 255, 0xdc, 0xba]);
+  let receive, opens = 0, closes = 0, paddedWrites = 0;
+  const port = {
+    getInfo: () => ({usbVendorId: 0x36b7, usbProductId: 65535}),
+    async open() {
+      opens++;
+      this.readable = new ReadableStream({start: controller => { receive = controller; }});
+      this.writable = new WritableStream({write(frame) {
+        const cmd = view(frame).getUint16(4, true);
+        if (cmd === 0x02bc) {
+          receive.enqueue(reply(0x02e3, testAddress));
+          const hello = new Uint8Array(36);
+          hello.set(new TextEncoder().encode('Olafi v0.3.4'));
+          const response = reply(0x02bd, hello);
+          receive.enqueue(response.subarray(0, 20));
+          receive.enqueue(response.subarray(20));
+        } else if (cmd === 0x6902) {
+          receive.enqueue(reply(0x02e3, baseAddress));
+          receive.enqueue(Uint8Array.of(0xab, 0xcd, 4, 0, 0x03, 0x69, 0x14, 0xe6, 0xd1, 0x6e, 0xdc, 0xba));
+        } else {
+          assert.equal(cmd, 0x02e2);
+          if (view(frame).getUint16(12, true) === 0) {
+            receive.enqueue(reply(0x02e3, baseAddress));
+            return;
+          }
+          assert.deepEqual(Array.from(frame.subarray(62)), [0xdc, 0xba, 0]);
+          paddedWrites++;
+          if (paddedWrites === 1) return;
+          receive.enqueue(reply(0x02e3, baseAddress));
+          receive.enqueue(reply(0x02e3, testAddress));
+        }
+      }});
+    },
+    async setSignals() {},
+    async close() { closes++; },
+  };
+  const retries = [];
+  await withOlafi(port, radio => radio.writeResource(0x102010, new Uint8Array(40)), n => retries.push(n));
+  assert.deepEqual(retries, [1]);
+  assert.equal(paddedWrites, 2);
+  assert.equal(opens, 2);
+  assert.equal(closes, 2);
+}
 // A tab opened on the recovery build must still resolve the connected
 // radio's assets even after the site's unversioned filenames are replaced.
 {
@@ -111,8 +161,10 @@ const failAfter = {
 };
 await assert.rejects(writeLCD(failAfter, data, progress), /interrupted/);
 assert.equal(view(memory).getUint32(12, true), 0xffffffff);
+const erasesBeforeResume = erases.length;
 await writeLCD(radio, data, progress);
 assert.deepEqual(memory.slice(0, data.length), data);
+assert.equal(erases.length, erasesBeforeResume);
 writes = 0;
 await writeLCD(radio, data, progress);
 assert.equal(writes, 0);

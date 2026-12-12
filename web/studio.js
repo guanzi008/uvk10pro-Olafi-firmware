@@ -1,8 +1,8 @@
 import {makeCatalogue, readLosehuCatalogue} from './tle.js';
-import {choose, flash, install, installedApps, removeApp, readBootVersion, withOlafi} from './radio.js?studio=3';
+import {choose, flash, install, installedApps, removeApp, readBootVersion, withOlafi} from './radio.js?studio=4';
 import {loadRelease, releaseFile, releaseForRadio} from './releases.js?studio=4';
 import {readBackup, sha} from './backup.js';
-import {attachAssets, bootPicture, centerInk, logoPixelWidthOverHeight, logoRect, makeContacts, makePass, readLosehuPass, writeLCD, writeStartup} from './olafi.js?studio=2';
+import {attachAssets, bootPicture, centerInk, logoPixelWidthOverHeight, logoRect, makeContacts, makePass, readLosehuPass, writeLCD, writeStartup} from './olafi.js?studio=3';
 
 const $ = id => document.getElementById(id);
 const supported = Boolean(navigator.serial);
@@ -77,8 +77,8 @@ function loadApp(build, id) {
   return releaseFile(build, app);
 }
 
-async function matchDevice(port) {
-  const version = await withOlafi(port, radio => radio.version);
+async function matchDevice(port, onRetry) {
+  const version = await withOlafi(port, radio => radio.version, onRetry);
   report('已识别 ' + version + '，正在读取对应版本');
   return {version, build: await releaseForRadio(version, releases)};
 }
@@ -144,7 +144,8 @@ function installResources(mode) {
       await install(port, local.map(data => ({data})), report);
       return;
     }
-    const {build, version} = await matchDevice(port);
+    const reconnect = withFont ? retry => report('串口应答超时，正在重连并检查字库（' + retry + ' / 2）') : undefined;
+    const {build, version} = await matchDevice(port, reconnect);
     report('正在下载并校验 ' + build.version + ' 的安装文件');
     const lcd = withFont ? await releaseFile(build, build.lcd) : null;
     const apps = await Promise.all(ids.map(id => loadApp(build, id)));
@@ -155,7 +156,7 @@ function installResources(mode) {
       const changed = await withOlafi(port, radio => {
         if (radio.version !== version) throw Error('设备运行版本已变更，请重新选择设备');
         return writeLCD(radio, lcd, (msg, n) => report(msg, n * fontShare));
-      });
+      }, reconnect);
       results.push(changed ? '字库已更新并校验' : '字库一致，已跳过写入');
     }
     if (count) {
