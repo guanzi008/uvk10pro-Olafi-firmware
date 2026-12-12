@@ -133,7 +133,7 @@ void app_main(const app_api_t *api)
                 mode = (uint8_t)((mode + 1u) % (has_ime ? 4u : 3u));
                 tap_key = APP_KEY_INVALID;
             } else if (key == APP_KEY_F || key == APP_KEY_SIDE1) {
-                if (ime.digits[0]) api->ime_key(&ime, APP_KEY_EXIT);
+                if (ime.digits[0]) api->ime_key(&ime, APP_KEY_F);
                 else if (length) {
                     length -= (uint8_t)draft[length - 1] >= 0x80 ? 2 : 1;
                     draft[length] = 0;
@@ -182,12 +182,10 @@ void app_main(const app_api_t *api)
                 api->print_normal("MENU new  UP history", 2, 0, 2);
                 api->print_normal(ack_auto ? "F  auto ACK on" : "F  auto ACK off", 2, 0, 3);
             }
-            const char *hint = status;
-            if (page == 1 && mode == 3) {
-                if (ime.selecting) hint = "M:PY <>:page 1-6:pick";
-                else if (!status[0]) hint = "* mode  M/PTT send";
+            if (page != 1 || mode != 3 || !ime.count) {
+                const char *hint = page == 1 && mode == 3 && !status[0] ? "* mode  M/PTT send" : status;
+                api->print_normal(hint, 2, 0, 6);
             }
-            api->print_normal(hint, 2, 0, 6);
             api->blit_full();
         }
         api->backlight_update();

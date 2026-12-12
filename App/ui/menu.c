@@ -838,7 +838,7 @@ static void UI_MENU_DrawNameEditor(void)
 #ifdef ENABLE_OLAFI
     if (edit_pinyin) Olafi_IME_Draw(&edit_ime, 16);
     else ZH_DrawSmall(edit_is_uppercase ? "ABC" : "abc", 2, 0, 16, 6);
-    ZH_DrawSmall(edit_ime.selecting ? "M换音 <>翻页" : "*切换 长按MENU保存", 2, 0, 44, 6);
+    if (!edit_ime.count) ZH_DrawSmall("*切换 长按MENU保存", 2, 0, 44, 6);
 #else
     ZH_DrawSmall(edit_pinyin ? "PY" : edit_is_uppercase ? "ABC" : "abc", 2, 0, 16, 6);
     ZH_DrawSmall(edit_pinyin_digits, 28, 0, 16, 6);

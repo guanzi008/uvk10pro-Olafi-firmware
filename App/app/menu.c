@@ -1568,7 +1568,7 @@ static bool name_pinyin_key(KEY_Code_t key, bool pressed, bool held)
     #ifdef ENABLE_OLAFI
     if (key == KEY_F) {
         if (pressed && !held) {
-            if (edit_ime.digits[0]) Olafi_IME_Key(&edit_ime, KEY_EXIT);
+            if (edit_ime.digits[0]) Olafi_IME_Key(&edit_ime, KEY_F);
             else name_write(0);
             gRequestDisplayScreen = DISPLAY_MENU;
         }

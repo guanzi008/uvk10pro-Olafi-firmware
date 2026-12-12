@@ -126,9 +126,11 @@ def check(build, catalogue):
     def taps(seq):
         return [event for key in seq for event in (19, key)]
     labels.clear()
-    keys.extend(taps([10,2,6,10,10,1,15,9,4,6,6,4,10,10,1,13,13]))
+    keys.extend(taps([10,2,6,1,15,2,6,10,11,1,15,9,4,6,6,4,10,11,1,13,13]))
     run("olafi_sms")
-    assert "袄" in labels and "中" in labels and "袄中" not in labels
+    assert "按" in labels and "袄" in labels and "中" in labels and "袄中" not in labels
+    live = [line for line in labels if line.startswith(("1胸2雄", "1中2重"))]
+    assert live[0].startswith("1胸2雄") and live[-1].startswith("1中2重")
 
     def asset(offset,dest,n,*_):
         part=assets[offset:offset+n]

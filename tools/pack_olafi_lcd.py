@@ -9,13 +9,14 @@ from pathlib import Path
 
 FONT = Path(__file__).resolve().parents[1] / "App/ui/fonts/losehu"
 HEADER = struct.Struct("<4sIII")
-GROUP = struct.Struct("<IHH")
+PREFIX = struct.Struct("<IB")
+READING = struct.Struct("<6sH")
 KEYPAD = str.maketrans("abcdefghijklmnopqrstuvwxyz", "22233344455566677778889999")
 
 
-def keypad_code(spelling: str) -> int:
+def keypad_code(digits: str) -> int:
     result = 1
-    for digit in spelling.translate(KEYPAD):
+    for digit in digits:
         result = (result << 3) | (int(digit) - 2)
     return result
 
@@ -61,26 +62,33 @@ def label_pack():
     return index + strings + bytes(64), len(entries)
 
 
-def pack(labels: bytes) -> tuple[bytes, int, int]:
+def pack(labels: bytes) -> tuple[bytes, int, int, int]:
     glyphs = lcd_glyphs((FONT / "gb2312.dat").read_bytes())
-    # Keep separate readings for identical keypad sequences, as in the
-    # upstream PINYIN_CODE -> spelling -> six-character selection workflow.
-    letters = "abcdefghijklmnopqrstuvwxyz"
-    groups = sorted((keypad_code(spelling), spelling, chars) for spelling, chars in
-                    (line.split() for line in (FONT / "pinyin.txt").read_text().splitlines()))
-    index, candidates = bytearray(), bytearray()
-    for code, spelling, chars in groups:
-        variants = 0
-        for char in spelling:
-            digit = char.translate(KEYPAD)
-            variants = (variants << 2) | (letters.index(char) - letters.translate(KEYPAD).index(digit))
-        index += GROUP.pack(code, len(candidates) // 2, variants)
+    readings = sorted((word.translate(KEYPAD), word, chars) for word, chars in
+                      (line.split() for line in (FONT / "pinyin.txt").read_text().splitlines()))
+    assert len(readings) <= 512
+    prefixes = sorted({digits[:n] for digits, _, _ in readings
+                       for n in range(1, len(digits) + 1)}, key=keypad_code)
+    index = bytearray()
+    for prefix in prefixes:
+        matches = [i for i, (digits, _, _) in enumerate(readings) if digits.startswith(prefix)]
+        exact = [i for i in matches if readings[i][0] == prefix]
+        # Exact readings precede their completions in digit-string order.
+        choices = exact or matches
+        assert choices == list(range(choices[0], choices[0] + len(choices)))
+        index += PREFIX.pack(keypad_code(prefix) << 9 | choices[0], len(choices))
+
+    candidates = bytearray()
+    for _, word, chars in readings:
+        assert 1 <= len(word) <= 6 and chars
+        index += READING.pack(word.encode("ascii"), len(candidates) // 2)
         candidates += chars.encode("gb2312")
-    index += GROUP.pack(0xffffffff, len(candidates) // 2, 0)
+    index += READING.pack(b"", len(candidates) // 2)
     program = (FONT.parents[2] / "apps/olafi_sat/sgp4.ops").read_bytes()
     data = glyphs + index + candidates + program + labels
     assert len(data) + HEADER.size <= 33 * 4096
-    return HEADER.pack(b"OLF1", zlib.crc32(data), len(data), 0x31594452) + data, len(groups), len(candidates) // 2
+    header = HEADER.pack(b"OLF1", zlib.crc32(data), len(data), 0x31594452)
+    return header + data, len(prefixes), len(readings), len(candidates) // 2
 
 
 def main():
@@ -89,14 +97,16 @@ def main():
     parser.add_argument("--header", required=True, type=Path)
     args = parser.parse_args()
     labels, label_count = label_pack()
-    data, groups, candidates = pack(labels)
+    data, prefixes, readings, candidates = pack(labels)
+    index_bytes = prefixes * PREFIX.size + (readings + 1) * READING.size
     args.output.write_bytes(data)
     args.header.write_text(
         f"#define OLAFI_GLYPH_BYTES {(FONT / 'gb2312.dat').stat().st_size}u\n"
         f"#define OLAFI_LABEL_COUNT {label_count}u\n"
         f"#define OLAFI_LABEL_OFFSET {len(data)-HEADER.size-len(labels)}u\n"
-        f"#define OLAFI_ORBIT_OFFSET {(FONT / 'gb2312.dat').stat().st_size + (groups + 1) * GROUP.size + 2 * candidates}u\n"
-        f"#define OLAFI_GROUPS {groups}u\n"
+        f"#define OLAFI_ORBIT_OFFSET {(FONT / 'gb2312.dat').stat().st_size + index_bytes + 2 * candidates}u\n"
+        f"#define OLAFI_PREFIXES {prefixes}u\n"
+        f"#define OLAFI_READINGS {readings}u\n"
         f"#define OLAFI_CANDIDATES {candidates}u\n"
         f"#define OLAFI_PAYLOAD_BYTES {len(data) - HEADER.size}u\n"
         f"#define OLAFI_PAYLOAD_CRC 0x{HEADER.unpack_from(data)[1]:08x}u\n"

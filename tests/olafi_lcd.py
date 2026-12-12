@@ -1,5 +1,6 @@
 """Replay real Olafi Thumb LCD code against the imported losehu glyph data."""
 import argparse
+from collections import defaultdict
 from pathlib import Path
 import struct
 import zlib
@@ -85,19 +86,51 @@ def check(build, out):
             for y in range(12):
                 assert pixel(frame, x, y + 12) == glyph_pixel(raw, char, x, y), (char, x, y)
 
-    # Readings that share a keypad code remain distinct (an / ao).
-    screen.cpu.mem_write(SCRATCH, bytes(32))
+    # Replay all valid prefixes against the source dictionary. Inspect the text
+    # and first candidate page after each digit, before entering the MENU mode.
+    keypad = str.maketrans("abcdefghijklmnopqrstuvwxyz", "22233344455566677778889999")
+    words = sorted((word.translate(keypad), word, chars) for word, chars in
+                   (line.split() for line in (ROOT / "App/ui/fonts/losehu/pinyin.txt").read_text().splitlines()))
+    prefixes = defaultdict(list)
+    for code, word, chars in words:
+        for end in range(1, len(code) + 1):
+            prefixes[code[:end]].append((code, word, chars))
     def ime(key):
         return screen.call("Olafi_IME_Key", SCRATCH, key)
-    ime(2); ime(6); ime(10)
-    assert bytes(screen.cpu.mem_read(SCRATCH + 7, 3)) == b"an\0"
-    ime(10)
-    assert bytes(screen.cpu.mem_read(SCRATCH + 7, 3)) == b"ao\0"
-    assert ime(1).to_bytes(2, "big").decode("gb2312") == "袄"
-    for key in (9,4,6,6,4,10,10): ime(key)
-    assert bytes(screen.cpu.mem_read(SCRATCH + 7, 6)) == b"zhong\0"
-    ime(11); ime(12)
-    assert ime(1).to_bytes(2,"big").decode("gb2312") == "中"
+    def preview():
+        state = bytes(screen.cpu.mem_read(SCRATCH, 30))
+        return (state[7:14].split(b"\0")[0].decode(),
+                state[18:18+2*state[17]].decode("gb2312"))
+    for prefix, matches in prefixes.items():
+        screen.cpu.mem_write(SCRATCH, bytes(30))
+        for key in prefix:
+            ime(int(key))
+        choices = [m for m in matches if m[0] == prefix] or matches
+        assert preview() == (choices[0][1], choices[0][2][:6]), prefix
+        ime(10); ime(12)  # MENU then left wraps to the last reading
+        for _, word, chars in choices:
+            ime(11)  # right wraps back to the first, then visits the rest
+            assert preview() == (word, chars[:6]), (prefix, word)
+
+    screen.cpu.mem_write(SCRATCH, bytes(30))
+    ime(2); ime(6)
+    assert preview() == ("an", "按安暗岸俺案")
+    assert ime(1).to_bytes(2, "big").decode("gb2312") == "按"  # no MENU
+    for key in (9,4,6,6): ime(key)
+    assert preview()[0] == "xiong"  # partial code already has candidates
+    ime(4); ime(9)  # invalid continuation leaves the preview and code intact
+    assert bytes(screen.cpu.mem_read(SCRATCH, 6)) == b"94664\0"
+    ime(10); ime(11)
+    zhong = next(chars for _, word, chars in words if word == "zhong")
+    assert preview() == ("zhong", zhong[:6])
+    ime(10); ime(11)  # return to typing, page the selected reading
+    assert preview() == ("zhong", zhong[6:12])
+    for _ in range(20): ime(11)
+    assert preview() == ("zhong", zhong[(len(zhong)-1)//6*6:])
+    ime(10); ime(15)  # # backspaces even in the reading picker
+    assert bytes(screen.cpu.mem_read(SCRATCH, 5)) == b"9466\0" and preview()[0] == "xiong"
+    for _ in range(4): ime(13)
+    assert preview() == ("", "")
 
     offset, vfo_size, channel, dual, display_mode, name_freq = layout(build, [
         "offsetof(__typeof__(gEeprom),VfoInfo)", "sizeof(VFO_Info_t)",
@@ -197,14 +230,25 @@ def check(build, out):
         rename.call("MENU_ProcessKeys",key,1,0)
         if held: rename.call("MENU_ProcessKeys",key,1,1)
         rename.call("MENU_ProcessKeys",key,0,int(held))
-    for key in (10,10,9,4,6,6,4,10,10,1,4,8,6,10,10,2): press(key)
+    for key in (10,10,9,4,6,6,4): press(key)
+    def check_candidate(char, picture):
+        rename.call("UI_DisplayMenu")
+        frame = rename.frame()
+        for x in range(11):
+            for y in range(12):
+                assert pixel(frame, 8+x, 34+y) == glyph_pixel(raw, char, x, y)
+        png(out / picture, frame)
+    check_candidate("胸", "olafi-ime-xiong.png")
+    press(10); press(right)
+    check_candidate("中", "olafi-ime-zhong.png")
+    for key in (1,4,8,6,10,right,2): press(key)
     assert bytes(rename.cpu.mem_read(rename.sym["edit"],4)) == "中国".encode("gb2312")
     press(10,True); press(10)
     assert rename.byte("gFlagAcceptSetting")
     rename.call("MENU_AcceptSetting")
     rename.call("SETTINGS_FetchChannelName", SCRATCH, 0)
     assert bytes(rename.cpu.mem_read(SCRATCH,5)) == "中国".encode("gb2312")+b"\0"
-    print("LCD font, distinct readings, channel rename via keypad/save/readback, dual VFO, menu and logo CRC passed")
+    print("LCD font, all live prefixes, reading selection, candidate paging, channel rename via keypad/save/readback, dual VFO, menu and logo CRC passed")
 
 
 if __name__ == "__main__":
