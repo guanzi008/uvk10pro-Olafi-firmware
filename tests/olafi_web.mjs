@@ -45,7 +45,7 @@ const data = Uint8Array.from(readFileSync(process.argv[2]));
 {
   const releases = {}, files = new Map();
   const origin = 'https://studio.test/radio/';
-  for (const version of ['v0.2.5-dev', 'v0.2.6-dev']) {
+  for (const version of ['v0.2.5-dev', 'v0.2.6-dev', 'v0.3.0']) {
     const lcd = new TextEncoder().encode(version);
     const manifest = new TextEncoder().encode(JSON.stringify({version,
       lcd: {file: 'OlafiLCD.bin', bytes: lcd.length, sha256: await sha(lcd)}}));
@@ -58,6 +58,8 @@ const data = Uint8Array.from(readFileSync(process.argv[2]));
   globalThis.document = {baseURI: origin};
   globalThis.fetch = async url => new Response(files.get(url.href), {status: files.has(url.href) ? 200 : 404});
   try {
+    assert.equal((await releaseForRadio('Olafi v0.3.0', releases)).version, 'v0.3.0');
+    await assert.rejects(releaseForRadio('Olafi v0.3.0', {...releases, 'v0.3.0-dev': releases['v0.3.0']}), /匹配/);
     const build = await releaseForRadio('Olafi v0.2.6', releases);
     assert.equal(new TextDecoder().decode(await releaseFile(build, build.lcd)), 'v0.2.6-dev');
     files.set(new URL(build.lcd.file, build.base).href, new TextEncoder().encode('v0.2.5-dev'));

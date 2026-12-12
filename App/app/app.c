@@ -1735,6 +1735,9 @@ void StopTransmitting(void) {
 }
 
 // called every 10ms
+#ifdef ENABLE_OLAFI
+__attribute__((noinline))
+#endif
 void CheckKeys(void)
 {
 #ifdef ENABLE_DTMF_CALLING

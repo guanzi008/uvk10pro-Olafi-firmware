@@ -28,4 +28,7 @@
  * 0xFF for none. */
 void APP_MenuOpen(uint8_t run_slot);
 
+/* Return the number of visible Apps. If supplied, slots holds APP_SLOT_COUNT entries. */
+uint8_t APP_MenuScanSlots(uint8_t *slots);
+
 #endif /* APPS_APP_MENU_H */

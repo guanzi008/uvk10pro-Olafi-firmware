@@ -108,7 +108,7 @@ def archive_release(source, site):
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
     (folder / "manifest.json").write_bytes(raw)
-    bundle = "Olafi-K10-Pro-test.zip"
+    bundle = manifest.get("bundle", "Olafi-K10-Pro-test.zip")
     with ZipFile(source / bundle) as zipped:
         if zipped.read("manifest.json") != raw:
             raise ValueError("Offline bundle has a different manifest")
@@ -117,6 +117,9 @@ def archive_release(source, site):
                 raise ValueError("Offline bundle checksum mismatch: " + item["file"])
     if not (folder / bundle).exists():
         shutil.copyfile(source / bundle, folder / bundle)
+    if "bundle" in manifest:
+        # Older open Studio tabs still use the original fixed download URL.
+        shutil.copyfile(folder / bundle, folder / "Olafi-K10-Pro-test.zip")
     versions[version] = digest
     index.write_text(json.dumps(versions, indent=2, sort_keys=True) + "\n")
 
@@ -129,7 +132,7 @@ def package(output, screenshot):
             shutil.copyfile(path, output / path.name)
     shutil.copyfile(screenshot, output / "olafi-screen.png")
     for name in ("olafi-categories.png", "olafi-aprs-timer.png", "olafi-aprs-position.png",
-                 "olafi-gps-details.png", "olafi-ime-readings.png", "olafi-spectrum.png", "olafi-fm.png", "olafi-satellite.png"):
+                 "olafi-receive.png", "olafi-gps-details.png", "olafi-ime-readings.png", "olafi-spectrum.png", "olafi-fm.png", "olafi-satellite.png"):
         shutil.copyfile(screenshot.parent / name, output / name)
     image = BUILD / "f4hwn.k10.bin"
     sp, reset = struct.unpack("<II", image.read_bytes()[:8])
@@ -138,7 +141,7 @@ def package(output, screenshot):
         raise ValueError("Invalid K10 vector table or image size")
     labelled = BUILD / "Olafi-K10-Pro.bin"
     shutil.copyfile(image, labelled)
-    manifest = {"target": "UV-K10 Pro GPS + SW", "version": "v0.2.7-dev",
+    manifest = {"target": "UV-K10 Pro GPS + SW", "version": "v0.3.0", "bundle": "Olafi-K10-Pro.zip",
                 "commit": git("rev-parse", "HEAD"), "firmware": artifact(labelled, output),
                 "lcd": artifact(BUILD / "OlafiLCD.bin", output), "defaultApps": DEFAULT, "beam": True, "apps": []}
     for info in result:
@@ -148,7 +151,7 @@ def package(output, screenshot):
         manifest["apps"].append({**info, **component})
     (output / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
     (output / ".nojekyll").touch()
-    with ZipFile(output / "Olafi-K10-Pro-test.zip", "w", ZIP_DEFLATED) as zipfile:
+    with ZipFile(output / manifest["bundle"], "w", ZIP_DEFLATED) as zipfile:
         for name in (manifest["firmware"]["file"], manifest["lcd"]["file"], "manifest.json"):
             zipfile.write(output / name, name)
         for item in manifest["apps"]:
@@ -162,8 +165,9 @@ def package(output, screenshot):
                 file = app.parent / name
                 if file.is_file():
                     zipfile.write(file, f"attribution/{app.parent.name}/{name}")
+    shutil.copyfile(output / manifest["bundle"], output / "Olafi-K10-Pro-test.zip")
     archive_release(output, output)
-    print(f"{output / 'Olafi-K10-Pro-test.zip'}")
+    print(output / manifest["bundle"])
 
 
 if __name__ == "__main__":

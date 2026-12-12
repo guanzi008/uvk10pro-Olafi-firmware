@@ -41,6 +41,10 @@
 #include "../settings.h"
 #ifdef ENABLE_K10
 #include "../app/k10_clock.h"
+#ifdef ENABLE_OLAFI
+#include "app/k10_gps.h"
+#include "apps/app_menu.h"
+#endif
 #endif
 
 #ifdef ENABLE_FEAT_F4HWN
@@ -1255,7 +1259,10 @@ void UI_DisplayMenu(void)
             break;
 
 #ifdef ENABLE_OLAFI
-        case MENU_OLAFI_APPS ... MENU_OLAFI_SAT:
+        case MENU_OLAFI_APPS:
+            sprintf(String, LCD_STR("Apps %u", "%u 个"), APP_MenuScanSlots(NULL));
+            break;
+        case MENU_OLAFI_SMS ... MENU_OLAFI_SAT:
             strcpy(String, LCD_STR("Open", "打开"));
             break;
 #endif
@@ -1932,6 +1939,14 @@ void UI_DisplayMenu(void)
             break;
         }
         case MENU_K10_POSITION:
+#ifdef ENABLE_OLAFI
+        {
+            static const char *const en[] = {"GPS off", "Starting", "Searching", "GPS fix"};
+            static const char *const zh[] = {"已关闭", "启动中", "搜星中", "已定位"};
+            strcpy(String, LCD_STR(en, zh)[K10_GPS_State()]);
+            break;
+        }
+#endif
         case MENU_K10_APRS:
             strcpy(String, LCD_STR("MENU open", "MENU进入"));
             break;

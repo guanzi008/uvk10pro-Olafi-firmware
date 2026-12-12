@@ -353,7 +353,13 @@ void K10_GPS_Service10ms(void)
     {   /* status-bar "G" icon: redraw when NMEA starts or the fix changes */
         static uint8_t shown = 0xFF;
         const uint8_t now = K10_GPS_State();
-        if (now != shown) { shown = now; gUpdateStatus = true; }
+        if (now != shown) {
+            shown = now;
+            gUpdateStatus = true;
+#ifdef ENABLE_OLAFI
+            if (gScreenToDisplay == DISPLAY_MENU) gUpdateDisplay = true;
+#endif
+        }
     }
 }
 

@@ -270,7 +270,7 @@ static void app_show_error(const app_header_t *header, uint8_t rc)
 _Static_assert(APP_SLOT_COUNT <= UINT8_MAX,
                "app menu slot indexes exceed uint8_t");
 
-static uint8_t app_scan_slots(uint8_t slots[APP_SLOT_COUNT])
+uint8_t APP_MenuScanSlots(uint8_t *slots)
 {
     uint8_t count = 0u;
     for (uint8_t slot = 0; slot < APP_SLOT_COUNT; slot++)
@@ -281,7 +281,10 @@ static uint8_t app_scan_slots(uint8_t slots[APP_SLOT_COUNT])
             !(slot == K10_FONT_SLOT && !memcmp(hdr.name, "K10Font", 8)) &&
 #endif
             (hdr.flags & APP_FLAG_COMMITTED))
-            slots[count++] = slot;
+        {
+            if (slots) slots[count] = slot;
+            ++count;
+        }
     }
     return count;
 }
@@ -316,7 +319,7 @@ void APP_MenuOpen(uint8_t run_slot)
      * their physical slot numbers for diagnostics and host-tool consistency. */
     uint8_t installed_slots[APP_SLOT_COUNT];
     uint8_t slot_revision = APP_SlotRevision();
-    uint8_t installed_count = app_scan_slots(installed_slots);
+    uint8_t installed_count = APP_MenuScanSlots(installed_slots);
 
     /* Remember the physical slot across menu openings, even when gaps exist. */
     static uint8_t selected_slot = 0u;
@@ -346,7 +349,7 @@ void APP_MenuOpen(uint8_t run_slot)
             const uint8_t previous_slot = installed_count > 0u
                 ? installed_slots[sel]
                 : selected_slot;
-            installed_count = app_scan_slots(installed_slots);
+            installed_count = APP_MenuScanSlots(installed_slots);
             sel = app_find_slot(installed_slots, installed_count, previous_slot);
             if (sel >= installed_count)
                 sel = installed_count == 0u

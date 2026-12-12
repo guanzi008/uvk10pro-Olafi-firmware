@@ -739,7 +739,11 @@ static void DrawLevelBar(uint8_t xpos, uint8_t line, uint8_t level, uint8_t bars
 
     for(uint8_t i = 0; i < level; i++) {
 #ifdef ENABLE_FEAT_F4HWN
-        if(gSetting_set_met)
+        if (gSetting_set_met
+#ifdef ENABLE_OLAFI
+            || bars == 13u   /* Mooi receive meter: S1-S9, then four hollow bars */
+#endif
+        )
         {
             const char hollowBar[] = {
                 0b01111111,
@@ -805,8 +809,16 @@ static uint8_t log2_approx(unsigned int value) {
 
 #ifdef ENABLE_AUDIO_BAR
 
+static uint8_t micBars;
+
+#ifdef ENABLE_OLAFI
+__attribute__((noinline))
+#endif
 void UI_DisplayAudioBar(void)
 {
+#ifdef ENABLE_OLAFI
+    if (center_line != CENTER_LINE_AUDIO_BAR) return;
+#endif
     if (gSetting_mic_bar)
     {
         if(gLowBattery && !gLowBatteryConfirmed)
@@ -835,7 +847,6 @@ void UI_DisplayAudioBar(void)
         if (gTx1750Active)
             return;
 #endif
-        static uint8_t barsOld = 0;
         const uint8_t thresold = 18; // arbitrary thresold
         //const uint8_t barsList[] = {0, 0, 0, 1, 2, 3, 4, 5, 6, 8, 10, 13, 16, 20, 25, 25};
         const uint8_t barsList[] = {0, 0, 0, 1, 2, 3, 5, 7, 9, 12, 15, 18, 21, 25, 25, 25};
@@ -847,15 +858,19 @@ void UI_DisplayAudioBar(void)
         voiceLevel = (voiceLevel >= thresold) ? (voiceLevel - thresold) : 0;
         logLevel = log2_approx(MIN(voiceLevel * 16, 32768u) + 1);
         bars = barsList[logLevel];
-        barsOld = (barsOld - bars > 1) ? (barsOld - 1) : bars;
+        micBars = (micBars - bars > 1) ? (micBars - 1) : bars;
 
         uint8_t *p_line = gFrameBuffer[line];
         memset(p_line, 0, LCD_WIDTH);
 
-        DrawLevelBar(2, line, barsOld, 25);
+        DrawLevelBar(2, line, micBars, 25);
 
+#ifdef ENABLE_OLAFI
+        ST7565_BlitLine(line);
+#else
         if (gCurrentFunction == FUNCTION_TRANSMIT)
             ST7565_BlitFullScreen();
+#endif
     }
 }
 #endif
@@ -1249,7 +1264,7 @@ void UI_MAIN_TimeSlice10ms(void)
 }
 #endif
 
-#ifdef ENABLE_K10
+#if defined(ENABLE_K10) && !defined(ENABLE_OLAFI)
 /* K1 APRS r84 single-watch lines: 4 = last station with a position (left) and
  * bearing / distance (right), 5 = its position, 6 = local date and time (left),
  * "VFO A" stays at x >= 105. */
@@ -1291,7 +1306,7 @@ void UI_MAIN_TimeSlice500ms(void)
         UI_MAIN_PrintAGC(true);
         return;
 #endif
-#ifdef ENABLE_K10
+#if defined(ENABLE_K10) && !defined(ENABLE_OLAFI)
         /* single watch: RSSI also refreshed while idle, the time line follows */
         if (!FUNCTION_IsRx() && center_line == CENTER_LINE_RSSI && !gUpdateDisplay)
             DisplayRSSIBar(true);
@@ -1299,11 +1314,11 @@ void UI_MAIN_TimeSlice500ms(void)
             UI_MAIN_DrawAprsLines(true);
 #endif
 
-        if(FUNCTION_IsRx()) {
-            DisplayRSSIBar(true);
-        }
+#ifndef ENABLE_OLAFI
+        if (FUNCTION_IsRx()) DisplayRSSIBar(true);
+#endif
 #ifdef ENABLE_FEAT_F4HWN // Blink Green Led for white...
-        else if(gSetting_set_eot > 0 && RxBlinkLed == 2)
+        if (!FUNCTION_IsRx() && gSetting_set_eot > 0 && RxBlinkLed == 2)
         {
             if(RxBlinkLedCounter <= 8)
             {
@@ -1502,7 +1517,7 @@ static void UI_PrintActionPickerLabel(uint8_t index, uint8_t line, bool big)
 
 void UI_DisplayMain(void)
 {
-#ifdef ENABLE_K10
+#if defined(ENABLE_K10) && !defined(ENABLE_OLAFI)
     aprs_lines_on = false;
 #endif
     char               String[22];
@@ -1570,6 +1585,9 @@ void UI_DisplayMain(void)
 #endif
 
 #ifdef ENABLE_OLAFI
+#ifdef ENABLE_AUDIO_BAR
+    if (gCurrentFunction != FUNCTION_TRANSMIT) micBars = 0;
+#endif
     olafi_draw_main();
 #else
     unsigned int activeTxVFO = gRxVfoIsActive ? gEeprom.RX_VFO : gEeprom.TX_VFO;

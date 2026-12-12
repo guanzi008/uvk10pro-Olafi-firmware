@@ -87,7 +87,11 @@ def check(build):
         nmea(bad)
         assert not position()
     tick(625)
+    r.set_byte("gScreenToDisplay", 1)  # DISPLAY_MENU, showing GPS status
+    r.set_byte("gUpdateDisplay", 0)
     nmea(gga)
+    assert r.byte("gUpdateDisplay")
+    r.set_byte("gScreenToDisplay", 0)
     loc = b"3823.12N\x0010454.56W\0"
     assert position() == loc and r.call("K10_GPS_State") == 3
     assert r.cpu.mem_read(r.sym["firstFixTicks"], 4) == struct.pack("<I", 225)
