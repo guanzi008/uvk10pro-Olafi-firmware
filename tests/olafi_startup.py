@@ -81,8 +81,13 @@ class Boot:
             if not c.reg_read(UC_ARM_REG_PRIMASK):
                 c.mem_write(ticks, bytes(2))
         c.hook_add(UC_HOOK_MEM_READ, tick, begin=ticks, end=ticks)
-        self.hook("APP_Update", lambda *_: c.mem_write(self.sym["gNextTimeslice"],
-                  bytes([int(not c.reg_read(UC_ARM_REG_PRIMASK))])))
+        # Deliver the scheduler tick at the volatile flag read. The optimizer
+        # can inline APP_Update into main in an otherwise identical release.
+        ready = self.sym["gNextTimeslice"]
+        def scheduler_tick(cpu, *args):
+            if not c.reg_read(UC_ARM_REG_PRIMASK):
+                c.mem_write(ready, bytes([1]))
+        c.hook_add(UC_HOOK_MEM_READ, scheduler_tick, begin=ready, end=ready)
         if rtc:
             # Start with a ready crystal and a disabled RTC, so clock setup runs.
             self.put(0x4002105c, 3)
