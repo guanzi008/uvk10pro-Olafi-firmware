@@ -30,16 +30,26 @@ static void olafi_highlight_frequency(unsigned page, bool tall)
     }
 }
 
-static void olafi_append_tone(char *text, char side, const FREQ_Config_t *config)
+// Radio frequencies use units of 10 Hz.
+static int olafi_format_mhz(char *text, uint32_t frequency)
 {
+    return sprintf(text, "%u.%05u", frequency / 100000u, frequency % 100000u);
+}
+
+static void olafi_draw_tone(uint8_t x, uint8_t y, char side, const FREQ_Config_t *config)
+{
+    char text[8];
     if (config->CodeType == CODE_TYPE_CONTINUOUS_TONE && config->Code < ARRAY_SIZE(CTCSS_Options)) {
         unsigned hz10 = CTCSS_Options[config->Code];
-        sprintf(text, " %c%u.%u", side, hz10 / 10, hz10 % 10);
+        sprintf(text, "%c%u.%u", side, hz10 / 10, hz10 % 10);
     } else if ((config->CodeType == CODE_TYPE_DIGITAL || config->CodeType == CODE_TYPE_REVERSE_DIGITAL) &&
                config->Code < DCS_OPTION_COUNT) {
-        sprintf(text, " %c%03o%c", side, DCS_GetOption(config->Code),
+        sprintf(text, "%c%03o%c", side, DCS_GetOption(config->Code),
                 config->CodeType == CODE_TYPE_DIGITAL ? 'N' : 'I');
+    } else {
+        return;
     }
+    GUI_DisplaySmallest(text, x, y, false, true);
 }
 
 static void olafi_draw_vfo(unsigned v, uint8_t line, bool selected, bool active)
@@ -89,7 +99,7 @@ static void olafi_draw_vfo(unsigned v, uint8_t line, bool selected, bool active)
         }
         ZH_Draw(text, 32, 127, line * 8u, 7);
         if (gEeprom.CHANNEL_DISPLAY_MODE == MDF_NAME_FREQ) {
-            sprintf(text, "%u.%05u", f / 100000u, f % 100000u);
+            olafi_format_mhz(text, f);
             UI_PrintStringSmallNormal(text, 32, 127, line + 2u);
             if (active) olafi_highlight_frequency(line + 2u, false);
             return;
@@ -106,15 +116,23 @@ static void olafi_draw_vfo(unsigned v, uint8_t line, bool selected, bool active)
         if (active) olafi_highlight_frequency(line, f < _1GHz_in_KHz);
     }
 
-    const char *mod = vfo->Modulation == MODULATION_FM ? "FM" :
-                      vfo->Modulation == MODULATION_AM ? "AM" : "USB";
+    const char *mod = gModulationStr[MIN((unsigned)vfo->Modulation, MODULATION_USB)];
     const uint32_t rx = vfo->pRX->Frequency, tx = vfo->pTX->Frequency;
-    sprintf(text, "%s %c%c%c%c", mod, "LMH"[RADIO_K10PowerLevel(vfo->OUTPUT_POWER)],
-            vfo->CHANNEL_BANDWIDTH == BANDWIDTH_WIDE ? 'W' : 'N',
-            tx > rx ? '+' : tx < rx ? '-' : ' ', vfo->FrequencyReverse ? 'R' : ' ');
-    olafi_append_tone(text + strlen(text), 'R', vfo->pRX);
-    olafi_append_tone(text + strlen(text), 'T', vfo->pTX);
-    GUI_DisplaySmallest(text, 32, (line + 2u) * 8u, false, true);
+    const uint8_t y = (line + 2u) * 8u;
+    // The offset has eleven tiny-font cells. Even a cross-band split at
+    // 10 Hz precision fits before modulation, power and bandwidth at x=44.
+    if (tx != rx) {
+        text[0] = tx > rx ? '+' : '-';
+        int end = 1 + olafi_format_mhz(text + 1, tx > rx ? tx - rx : rx - tx);
+        for (unsigned i = 0; i < 2 && text[end-1] == '0'; ++i)
+            text[--end] = 0;
+        GUI_DisplaySmallest(text, 0, y, false, true);
+    }
+    sprintf(text, "%s %c %c%c", mod, "LMH"[RADIO_K10PowerLevel(vfo->OUTPUT_POWER)],
+            vfo->CHANNEL_BANDWIDTH == BANDWIDTH_WIDE ? 'W' : 'N', vfo->FrequencyReverse ? 'R' : ' ');
+    GUI_DisplaySmallest(text, 44, y, false, true);
+    olafi_draw_tone(76, y, 'R', vfo->pRX);
+    olafi_draw_tone(104, y, 'T', vfo->pTX);
 }
 
 static void olafi_draw_main(void)
@@ -128,9 +146,9 @@ static void olafi_draw_main(void)
         const bool in_use = active == &gEeprom.VfoInfo[v];
         if (gScanRangeStart && v != selected && !in_use) {
             ZH_DrawSmall(LCD_STR("Scan range", "扫描范围"), 2, 0, line * 8u, 7);
-            sprintf(text, "%u.%05u", gScanRangeStart / 100000u, gScanRangeStart % 100000u);
+            olafi_format_mhz(text, gScanRangeStart);
             UI_PrintStringSmallNormal(text, 57, 0, line + 1u);
-            sprintf(text, "%u.%05u", gScanRangeStop / 100000u, gScanRangeStop % 100000u);
+            olafi_format_mhz(text, gScanRangeStop);
             UI_PrintStringSmallNormal(text, 57, 0, line + 2u);
         } else {
             olafi_draw_vfo(v, line, v == selected, in_use);

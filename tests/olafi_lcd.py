@@ -98,6 +98,27 @@ def check(build, out):
         screen.call("UI_PrintStringSmallNormal", screen.put(ch*2), 0, 0, 0)
         assert screen.frame()[128:142] == (bytes(1) + glyph + bytes(1))*2, ch
     screen.call("UI_DisplayClear")
+    # Check both buffers at the final drawable column, partial bottom row
+    # and across an LCD page boundary, for drawing and clearing glyphs.
+    for status, height in ((True, 8), (False, 56)):
+        for x, y in ((0, 5), (125, height-1), (126, 0), (0, height)):
+            for fill in (False, True):
+                background = 0 if fill else 255
+                expected = bytearray([background])*1024
+                screen.cpu.mem_write(screen.sym["gStatusLine"], bytes(expected[:128]))
+                screen.cpu.mem_write(screen.sym["gFrameBuffer"], bytes(expected[128:]))
+                screen.call("GUI_DisplaySmallest", screen.put("A?"), x, y, status, fill)
+                for n, ch in enumerate("A?"):
+                    left = x + 4*n
+                    if left + 3 > 128: break
+                    cols = screen.cpu.mem_read(screen.sym["gOlafiTiny"] + 3*(ord(ch)-32), 3)
+                    for dx, col in enumerate(cols):
+                        for dy in range(min(6, height-y)):
+                            if col & (1 << dy):
+                                py = y + dy + (0 if status else 8)
+                                expected[py//8*128 + left+dx] ^= 1 << (py%8)
+                assert screen.frame() == expected, (status, x, y, fill)
+    screen.call("UI_DisplayClear")
     # Replay all valid prefixes against the source dictionary. Inspect the text
     # and first candidate page after each digit, before entering the MENU mode.
     keypad = str.maketrans("abcdefghijklmnopqrstuvwxyz", "22233344455566677778889999")

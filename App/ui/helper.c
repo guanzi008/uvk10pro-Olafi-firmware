@@ -412,33 +412,29 @@ static void sort(int16_t *a, int16_t *b)
           return;
       }
 #endif
-      uint8_t c;
-      uint8_t pixels;
-      const uint8_t *p = (const uint8_t *)pString;
-
-      while ((c = *p++) && c != '\0') {
-        uint8_t glyph[3];
-
-        c -= 0x20;
+      uint8_t (*buffer)[LCD_WIDTH] = statusbar ? &gStatusLine : gFrameBuffer;
 #ifdef ENABLE_OLAFI
-        if (x > LCD_WIDTH-3 || y >= (statusbar ? 8 : 56)) break;
-        if (c >= 96) c = '?' - ' ';
-        memcpy(glyph, gOlafiTiny[c], sizeof(glyph));
+      const unsigned height = statusbar ? 8u : 56u;
+      if (y >= height) return;
+      const unsigned rows = MIN(6u, height - y);
 #else
+      const unsigned rows = 6;
+#endif
+      const uint8_t *p = (const uint8_t *)pString;
+      while (*p) {
+        uint8_t c = *p++ - ' ';
+#ifdef ENABLE_OLAFI
+        if (x > LCD_WIDTH - 3) break;
+        const uint8_t *glyph = gOlafiTiny[c < 96 ? c : '?' - ' '];
+#else
+        uint8_t glyph[3];
         FW_ASSETS_Read(gFont3x5[c], glyph, sizeof(glyph));
 #endif
-        for (int i = 0; i < 3; ++i) {
-          pixels = glyph[i];
-          for (int j = 0; j < 6; ++j) {
-#ifdef ENABLE_OLAFI
-            if (y+j >= (statusbar ? 8 : 56)) break;
-#endif
-            if (pixels & 1) {
-              if (statusbar)
-                PutPixelStatus(x + i, y + j, fill);
-              else
-                PutPixel(x + i, y + j, fill);
-            }
+        for (unsigned i = 0; i < 3; ++i) {
+          unsigned pixels = glyph[i];
+          for (unsigned j = 0; j < rows; ++j) {
+            if (pixels & 1)
+              UI_DrawPixelBuffer(buffer, x + i, y + j, fill);
             pixels >>= 1;
           }
         }
