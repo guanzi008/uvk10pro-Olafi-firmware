@@ -58,7 +58,11 @@ static const AddrMapping_t ADDR_MAPPINGS[] = {
                                                 // (written directly by app/foxhunt.c; concatenated
                                                 // here so aircopy clones them with the VFOs)
 
-    _MK_MAPPING(0x00A000, 0x00A000, 0x00A178),  // Settings * 16 Bytes (ex 0x004000)        0x00A000 -> 0x00A010
+#ifdef ENABLE_OLAFI
+    _MK_MAPPING(0x00A000, 0x00A000, 0x00A180),  // includes Olafi MDC ID at 0xA178
+#else
+    _MK_MAPPING(0x00A000, 0x00A000, 0x00A178),
+#endif  // Settings * 16 Bytes (ex 0x004000)        0x00A000 -> 0x00A010
                                                 // Settings * 16 Bytes (ex 0x005000)        0x00A010 -> 0x00A020
                                                 // Settings FM * 8 Bytes (0x006000)         0x00A020 -> 0x00A028
                                                 // MR FM * 128 Bytes (0x003000)             0x00A028 -> 0x00A0A8

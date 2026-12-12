@@ -1,3 +1,12 @@
+# Olafi · UV-K10 Pro
+
+Olafi 是面向泉盛 UV-K10 Pro GPS＋短波版的固件移植。使用 losehu 的常用操作与 LCD 资源，同时保留 K10 的 BLE、GPS、APRS、Si4732 和 F4 App 安装。
+
+- [Olafi Studio 刷机与下载](https://iittu.github.io/uvk10pro-Olafi-firmware/)
+- [试刷说明、快捷键和移植范围](docs/olafi.md)
+
+---
+
 # 通透 TonTo v1.0.2 · Quansheng UV-K10 Pro
 
 [中文](#中文) · [English](#english) · [v1.0.2 source / 版本源码](https://github.com/iittu/TonTo-uvk10pro/tree/v1.0.2)

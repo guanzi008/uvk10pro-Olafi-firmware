@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Build the Olafi K10 App catalogue and assemble the Studio Pages site."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+from zipfile import ZIP_DEFLATED, ZipFile
+
+from check_k10_build import inspect_app
+
+ROOT = Path(__file__).resolve().parents[1]
+APPS = ROOT / "App/apps"
+BUILD = ROOT / "build/Olafi"
+DEFAULT = ["olafi_sms", "olafi_mdc", "olafi_passes", "siradio"]
+LABELS = {"olafi_sms": "losehu 短信", "olafi_mdc": "MDC1200 信令",
+          "olafi_passes": "自动多普勒", "siradio": "Si4732 短波与广播"}
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], cwd=ROOT, text=True).strip()
+
+
+def compile_app(folder):
+    flavours = ("eu", "eu2", "eu3", "na", "na2") if folder.name == "tpmsrx" else ("",)
+    info = []
+    for flavour in flavours:
+        cmd = ["bash", "build.sh"] + ([flavour] if flavour else [])
+        env = dict(os.environ, APP_LANG="zh_CN", APP_TARGET="k10", APP_EXTRA_CFLAGS="-DAPP_K10")
+        result = subprocess.run(cmd, cwd=folder, env=env, text=True, capture_output=True)
+        if result.returncode:
+            raise RuntimeError(f"{folder.name} {flavour}\n{result.stdout}\n{result.stderr}")
+        out = folder / "build" if flavour else folder
+        paths = list(out.glob("*.app"))
+        if len(paths) != 1:
+            raise RuntimeError(f"{folder.name}: Expected one App, found {paths}")
+        path = paths[0]
+        item = inspect_app(path, capabilities=0x3f9)
+        data = path.read_bytes()
+        key = f"tpms-{flavour}" if flavour else folder.name
+        item["needsBeam"] = bool(struct.unpack_from("<I", data, 56)[0] & 0x10)
+        item["id"] = key
+        item["label"] = LABELS.get(key, item["name"])
+        item["path"] = BUILD / "apps" / (key + ".app")
+        item["path"].write_bytes(data)
+        info.append(item)
+    return info
+
+
+def build_apps(workers):
+    (BUILD / "apps").mkdir(exist_ok=True, parents=True)
+    folders = sorted(script.parent for script in APPS.glob("*/build.sh"))
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        result = [item for entries in executor.map(compile_app, folders) for item in entries]
+    serializable = [{**item, "path": str(item["path"].relative_to(ROOT))} for item in result]
+    (BUILD / "apps.json").write_text(json.dumps(serializable, ensure_ascii=False, indent=2) + "\n")
+    print(f"{len(result)} K10 Pro Apps compiled and validated")
+    return serializable
+
+
+def artifact(path, output):
+    data = path.read_bytes()
+    target = output / path.name
+    target.parent.mkdir(exist_ok=True, parents=True)
+    target.write_bytes(data)
+    return {"file": str(target.relative_to(output.parent)) if output.name == "apps" else path.name,
+            "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+
+
+def package(output, screenshot):
+    result = json.loads((BUILD / "apps.json").read_text())
+    output.mkdir(exist_ok=True, parents=True)
+    for path in (ROOT / "web").iterdir():
+        if path.suffix in {".html", ".css", ".js"}:
+            shutil.copyfile(path, output / path.name)
+    shutil.copyfile(screenshot, output / "olafi-screen.png")
+    image = BUILD / "f4hwn.k10.bin"
+    sp, reset = struct.unpack("<II", image.read_bytes()[:8])
+    if not (0x20000000 < sp <= 0x20004000 and sp % 8 == 0 and reset & 1
+            and 0x08002000 <= reset - 1 < 0x08002000 + image.stat().st_size <= 0x08020000):
+        raise ValueError("Invalid K10 vector table or image size")
+    labelled = BUILD / "Olafi-K10-Pro.bin"
+    shutil.copyfile(image, labelled)
+    manifest = {"target": "UV-K10 Pro GPS + SW", "version": "v0.1.0-dev",
+                "commit": git("rev-parse", "HEAD"), "firmware": artifact(labelled, output),
+                "lcd": artifact(BUILD / "OlafiLCD.bin", output), "defaultApps": DEFAULT, "beam": True, "apps": []}
+    for info in result:
+        component = artifact(ROOT / info.pop("path"), output / "apps")
+        if component["sha256"] != info["sha256"]:
+            raise ValueError(f"App changed after verification: {info['id']}")
+        manifest["apps"].append({**info, **component})
+    (output / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
+    (output / ".nojekyll").touch()
+    with ZipFile(output / "Olafi-K10-Pro-test.zip", "w", ZIP_DEFLATED) as zipfile:
+        for name in (manifest["firmware"]["file"], manifest["lcd"]["file"], "manifest.json"):
+            zipfile.write(output / name, name)
+        for item in manifest["apps"]:
+            zipfile.write(output / item["file"], item["file"])
+        zipfile.write(ROOT / "docs/olafi.md", "刷机与验收.md")
+        for name in ("LICENSE", "NOTICE"):
+            zipfile.write(ROOT / name, name)
+        zipfile.write(ROOT / "App/ui/fonts/losehu/NOTICE", "losehu-font-NOTICE.txt")
+        for app in APPS.glob("*/UPSTREAM"):
+            for name in ("UPSTREAM", "LICENSE", "NOTICE"):
+                file = app.parent / name
+                if file.is_file():
+                    zipfile.write(file, f"attribution/{app.parent.name}/{name}")
+    print(f"{output / 'Olafi-K10-Pro-test.zip'}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--build-apps", action="store_true")
+    parser.add_argument("--jobs", type=int, default=6)
+    parser.add_argument("--site", type=Path)
+    parser.add_argument("--screenshot", type=Path)
+    args = parser.parse_args()
+    if args.build_apps:
+        build_apps(args.jobs)
+    if args.site:
+        if not args.screenshot:
+            parser.error("--site requires a rendered LCD screenshot")
+        package(args.site.resolve(), args.screenshot)

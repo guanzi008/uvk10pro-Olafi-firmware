@@ -37,6 +37,9 @@
 #endif
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
 #include "apps/app_menu.h"
+#ifdef ENABLE_OLAFI
+#include "apps/app_overlay.h"
+#endif
 #endif
 
 #include "audio.h"
@@ -837,7 +840,11 @@ static void MAIN_Key_MENU(bool bKeyPressed, bool bKeyHeld)
 
                 gUpdateStatus   = true;
 
+#ifdef ENABLE_OLAFI
+                ACTION_SwitchDemodul();
+#else
                 ACTION_Handle(KEY_MENU, bKeyPressed, bKeyHeld);
+#endif
             }
         }
 
@@ -869,9 +876,17 @@ static void MAIN_Key_MENU(bool bKeyPressed, bool bKeyHeld)
             gScanMixEditorActive = false;
             gRequestDisplayScreen = DISPLAY_MENU;
 #ifdef ENABLE_FEAT_F4HWN_MENU_CAT
+#ifdef ENABLE_OLAFI
+            gMenuCategory = CAT_ALL;
+            gMenuLevel = MENU_LEVEL_ITEMS;
+            UI_MENU_BuildView();
+            if (gMenuCursor >= gMenuListCount)
+                gMenuCursor = 0;
+#else
             gMenuLevel  = MENU_LEVEL_CAT;
             UI_MENU_BuildCategoryScreen();
             gMenuCursor = (gMenuCatCursor < gMenuListCount) ? gMenuCatCursor : 0;
+#endif
 #endif
             #ifdef ENABLE_VOICE
                 gAnotherVoiceID   = VOICE_ID_MENU;
@@ -1093,6 +1108,7 @@ void ACTION_Update(void);
  * their F4HWN meaning. */
 
 
+#ifndef ENABLE_OLAFI
 static void k10_menu_at(uint8_t id)
 {
 #ifdef ENABLE_FEAT_F4HWN_MENU_CAT
@@ -1232,6 +1248,8 @@ static void k10_digit(KEY_Code_t Key, bool longPress)
     gBeepToPlay = BEEP_500HZ_60MS_DOUBLE_BEEP_OPTIONAL;
 }
 
+#endif
+
 static void k10_switch_vm(void)
 {
 #ifdef ENABLE_NOAA
@@ -1261,6 +1279,51 @@ static void k10_switch_vm(void)
     COMMON_SwitchVFOMode();
 }
 
+#ifdef ENABLE_OLAFI
+static void olafi_shortcut(KEY_Code_t key, bool shifted)
+{
+    switch (key) {
+    case KEY_3: k10_switch_vm(); return;
+    case KEY_5:
+        if (!shifted) {
+            if (IS_MR_CHANNEL(gTxVfo->CHANNEL_SAVE)) {
+                RADIO_NextValidList(1);
+                UI_MAIN_NotifyScanListChanged();
+            } else {
+                CHFRSCANNER_ScanRange();
+            }
+        } else {
+            APP_RunSpectrum();
+        }
+        return;
+    case KEY_7:
+    case KEY_8:
+    case KEY_9:
+        processFKeyFunction(key, true);
+        return;
+    case KEY_EXIT:
+        gEeprom.SET_NAV = !gEeprom.SET_NAV;
+        gRequestSaveSettings = true;
+        return;
+    case KEY_MENU:
+    case KEY_DOWN:
+    case KEY_K10_BAND:
+        if (APP_LaunchOverlayShortcut(key == KEY_MENU ? APP_SHORTCUT_SMS :
+                                      key == KEY_DOWN ? APP_SHORTCUT_SATPASSES : APP_SHORTCUT_MDC) != APP_OK)
+            gBeepToPlay = BEEP_500HZ_60MS_DOUBLE_BEEP_OPTIONAL;
+        return;
+    case KEY_UP:
+        gEeprom.BEEP_CONTROL = !gEeprom.BEEP_CONTROL;
+        gRequestSaveSettings = true;
+        return;
+    case KEY_SIDE1: K10_APRS_Page(); return;
+    case KEY_SIDE2: APP_MenuOpen(0xffu); return;
+    default:
+        processFKeyFunction(key, !shifted);
+    }
+}
+#endif
+
 /* The dial latch expires with the numeric input timeout. */
 static bool k10_main_key(KEY_Code_t key, bool pressed, bool held)
 {
@@ -1268,6 +1331,14 @@ static bool k10_main_key(KEY_Code_t key, bool pressed, bool held)
         return false;
     if (key == KEY_K10_AB || key == KEY_K10_VM || key == KEY_K10_BAND) {
         if (!pressed && !held && gScanStateDir == SCAN_OFF) {
+#ifdef ENABLE_OLAFI
+            if (gWasFKeyPressed && key != KEY_K10_VM) {
+                HideFKeyIcon();
+                if (key == KEY_K10_BAND) olafi_shortcut(key, true);
+                else processFKeyFunction(KEY_5, false); /* K10 NOAA */
+                return true;
+            }
+#endif
             HideFKeyIcon();
             if (key == KEY_K10_VM) k10_switch_vm();
             else processFKeyFunction(key == KEY_K10_AB ? KEY_2 : KEY_1, false);
@@ -1279,12 +1350,34 @@ static bool k10_main_key(KEY_Code_t key, bool pressed, bool held)
             HideFKeyIcon();
             COMMON_KeypadLockToggle();
         } else if (!pressed && !held && !gInputBoxIndex) {
+#ifdef ENABLE_OLAFI
+            gWasFKeyPressed = !gWasFKeyPressed;
+#else
             gK10DialArmed = !gK10DialArmed;
+#endif
             gKeyInputCountdown = key_input_timeout_500ms;
             gUpdateStatus = true;
         }
         return true;
     }
+#ifdef ENABLE_OLAFI
+    if (gScanStateDir != SCAN_OFF || gInputBoxIndex)
+        return false;
+    const bool shifted = gWasFKeyPressed;
+    if (shifted && (key <= KEY_9 || key == KEY_MENU || key == KEY_UP ||
+                    key == KEY_DOWN || key == KEY_EXIT || key == KEY_SIDE1 || key == KEY_SIDE2)) {
+        if (pressed == held) {
+            HideFKeyIcon();
+            olafi_shortcut(key, true);
+        }
+        return true;
+    }
+    if (key <= KEY_9 && pressed && held) {
+        olafi_shortcut(key, false);
+        return true;
+    }
+    return false;
+#else
     if (key > KEY_9 && gK10DialArmed) HideFKeyIcon();
     if (key > KEY_9 || gScanStateDir != SCAN_OFF)
         return false;
@@ -1298,6 +1391,7 @@ static bool k10_main_key(KEY_Code_t key, bool pressed, bool held)
     if (pressed == held) /* short release, or the single long-press event */
         k10_digit(key, held);
     return true;
+#endif
 }
 #endif
 

@@ -198,6 +198,10 @@ void FUNCTION_Transmit()
         BK4819_DisableScramble();
 #endif
 
+#ifdef ENABLE_OLAFI
+    if (gEeprom.ROGER == ROGER_MODE_MDC)
+        BK4819_PlayMdc(true);
+#endif
     if (gSetting_backlight_on_tx_rx & BACKLIGHT_ON_TR_TX) {
         BACKLIGHT_TurnOn();
     }

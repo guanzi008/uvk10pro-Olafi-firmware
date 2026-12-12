@@ -2,7 +2,13 @@
 #include "ui/k10_zh.h"
 #include "driver/st7565.h"
 #include "font.h"
+#ifdef ENABLE_OLAFI
+#include "olafi_lcd.h"
+#include "ui/olafi_resources.h"
+#include "ui/fonts/losehu/ascii.inc"
+#else
 #include "k10_font_resource.h"
+#endif
 #include "apps/app_overlay.h"
 #include "driver/py25q16.h"
 #include <string.h>
@@ -13,10 +19,19 @@
 
 uint8_t gK10EnglishPreference;
 static bool font_pack_ready;
+#ifndef ENABLE_OLAFI
 static bool pinyin_ready;
+#endif
 
 void ZH_RefreshLanguage(void)
 {
+#ifdef ENABLE_OLAFI
+    uint32_t header[4];
+    PY25Q16_ReadBufferPhysical(OLAFI_RES_BASE, header, sizeof(header));
+    font_pack_ready = header[0] == OLAFI_RES_MAGIC && header[1] == OLAFI_PAYLOAD_CRC &&
+                      header[2] == OLAFI_PAYLOAD_BYTES && header[3] == OLAFI_RES_READY;
+    gK10English = gK10EnglishPreference || !font_pack_ready;
+#else
     app_header_t h;
     PY25Q16_ReadBuffer(APP_SLOT_BASE(K10_FONT_SLOT), &h, sizeof(h));
     const bool valid = h.magic == APP_MAGIC && (h.flags & APP_FLAG_COMMITTED) &&
@@ -33,6 +48,7 @@ void ZH_RefreshLanguage(void)
         gK10English = !font_pack_ready && !factory_ready;
         pinyin_ready = has_table && factory_ready;
     }
+#endif
 }
 
 bool __attribute__((noinline)) ZH_IsPair(const uint8_t *p)
@@ -57,6 +73,7 @@ static unsigned text_width(const char *text, unsigned pitch, unsigned zh_pitch)
     return w;
 }
 
+#ifndef ENABLE_OLAFI
 static const uint8_t *glyph(const uint8_t *p, uint8_t rows[18])
 {
     uint16_t key = ((unsigned)p[0] << 8) | p[1];
@@ -78,10 +95,15 @@ static const uint8_t *glyph(const uint8_t *p, uint8_t rows[18])
     }
     return NULL;
 }
+#endif
 
 unsigned ZH_Width(const char *text, unsigned pitch)
 {
+#ifdef ENABLE_OLAFI
+    return text_width(text, pitch, 12);
+#else
     return text_width(text, pitch, 13);
+#endif
 }
 
 unsigned ZH_WidthSmall(const char *text, unsigned pitch)
@@ -101,8 +123,26 @@ static void draw_column(unsigned x, unsigned y, unsigned ink)
 
 static void draw_glyph(const uint8_t *p, unsigned x, unsigned y, bool small)
 {
-    uint8_t raw[32];
     uint16_t column[12] = {0};
+#ifdef ENABLE_OLAFI
+    /* Packing follows losehu ui/helper.c: the first page of all eleven
+     * columns, then four more bits for each column. */
+    if (!font_pack_ready || p[0] < 0xb0u || (p[0] == 0xd7u && p[1] > 0xf9u))
+        return;
+    const unsigned index = (p[0] - 0xb0u) * 94u + p[1] - 0xa1u - (p[0] >= 0xd8u ? 5u : 0u);
+    unsigned at = 132u * index;
+    uint8_t raw[17];
+    PY25Q16_ReadBufferPhysical(OLAFI_RES_BASE + OLAFI_RES_HEADER_SIZE + at / 8u, raw, sizeof(raw));
+    at %= 8u;
+    for (unsigned x = 0; x < 11u; ++x, at += 8u) {
+        uint16_t low = raw[at / 8u];
+        if (at & 7u) low |= (uint16_t)raw[at / 8u + 1u] << 8;
+        const unsigned high = at + 88u - 4u * x;
+        column[x] = ((low >> (at & 7u)) & 0xffu) |
+                    (((raw[high / 8u] >> (high & 7u)) & 15u) << 8);
+    }
+#else
+    uint8_t raw[32];
     if (font_pack_ready && glyph(p, raw)) {
         for (unsigned row = 0; row < 12; row++) {
             const uint8_t *pair = raw + 3u * (row / 2u);
@@ -124,6 +164,7 @@ static void draw_glyph(const uint8_t *p, unsigned x, unsigned y, bool small)
         }
     }
 
+#endif
     if (!small) {
         for (unsigned i = 0; i < 12; ++i)
             draw_column(x + i, y, column[i]);
@@ -147,20 +188,31 @@ static void draw_text(const char *text, unsigned x, unsigned end, unsigned y,
 {
     if (x >= LCD_WIDTH || y + size > FRAME_LINES * 8) return;
     const unsigned limit = end > x && end < LCD_WIDTH ? end + 1 : LCD_WIDTH;
+#ifdef ENABLE_OLAFI
+    const unsigned chinese_pitch = size == 12 ? 12u : 9u;
+    const unsigned ascii_width = 6u;
+#else
+    const unsigned chinese_pitch = size + 1u;
+    const unsigned ascii_width = 5u;
+#endif
     if (end > x) {
-        const unsigned width = text_width(text, pitch, size + 1u);
+        const unsigned width = text_width(text, pitch, chinese_pitch);
         if (width < limit - x) x += (limit - x - width) / 2;
     }
     for (const uint8_t *p = (const uint8_t *)text; *p; ++p) {
         if (ZH_IsPair(p)) {
             if (x + size > limit) break;
             draw_glyph(p++, x, y, size == 8);
-            x += size + 1;
+            x += chinese_pitch;
         } else {
-            if (x + 5 > limit) break;
+            if (x + ascii_width > limit) break;
             if (*p > ' ' && *p < 127) {
+#ifdef ENABLE_OLAFI
+                const uint8_t *g = gOlafiAscii[*p - 33];
+#else
                 const uint8_t *g = gFontSmallK10[*p - 33];
-                for (unsigned col = 0; col < 5; col++)
+#endif
+                for (unsigned col = 0; col < ascii_width; col++)
                     draw_column(x + col, y + (size == 12 ? 2u : 0u), g[col]);
             }
             x += pitch;
@@ -180,11 +232,46 @@ void ZH_DrawSmall(const char *text, unsigned x, unsigned end, unsigned y, unsign
 
 bool ZH_PinyinAvailable(void)
 {
+#ifdef ENABLE_OLAFI
+    return font_pack_ready;
+#else
     return pinyin_ready;
+#endif
 }
 
-unsigned ZH_PinyinCandidates(uint32_t keys, unsigned skip, uint16_t out[ZH_CANDIDATES])
+unsigned __attribute__((noipa)) ZH_PinyinCandidates(uint32_t keys, unsigned skip, uint16_t out[ZH_CANDIDATES])
 {
+#ifdef ENABLE_OLAFI
+    if (!font_pack_ready)
+        return 0;
+    const uint32_t index = OLAFI_RES_BASE + OLAFI_RES_HEADER_SIZE + OLAFI_GLYPH_BYTES;
+    struct {
+        uint32_t code;
+        uint16_t start, count;
+    } group;
+    unsigned left = 0, right = OLAFI_GROUPS;
+    while (left < right) {
+        const unsigned middle = (left + right) / 2u;
+        PY25Q16_ReadBufferPhysical(index + middle * sizeof(group), &group, sizeof(group));
+        if (group.code < keys)
+            left = middle + 1;
+        else if (group.code > keys)
+            right = middle;
+        else {
+            if (skip >= group.count || group.start + group.count > OLAFI_CANDIDATES)
+                return 0;
+            const unsigned count = group.count - skip < ZH_CANDIDATES ?
+                                   group.count - skip : ZH_CANDIDATES;
+            uint8_t bytes[2 * ZH_CANDIDATES];
+            PY25Q16_ReadBufferPhysical(index + OLAFI_GROUPS * sizeof(group) + 2u * (group.start + skip),
+                                      bytes, count * 2u);
+            for (unsigned i = 0; i < count; ++i)
+                out[i] = (uint16_t)bytes[2u * i] << 8 | bytes[2u * i + 1u];
+            return count;
+        }
+    }
+    return 0;
+#else
     uint32_t addr = APP_SLOT_BASE(K10_FONT_SLOT) + APP_CODE_OFFSET + ZH_PINYIN_OFFSET;
     unsigned index = 0, found = 0;
     for (unsigned remaining = ZH_PINYIN_SIZE; remaining;) {
@@ -212,6 +299,7 @@ unsigned ZH_PinyinCandidates(uint32_t keys, unsigned skip, uint16_t out[ZH_CANDI
         remaining -= size;
     }
     return found;
+#endif
 }
 
 #include "ui/k10_labels.inc"

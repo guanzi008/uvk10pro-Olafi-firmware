@@ -1425,7 +1425,7 @@ Start:
 // Draw the spectrum curve (solid crest + checkerboard body) and the peak hold
 // dotted trace.  Both use the same half-step bridging so the peak hold crest
 // shape mirrors the live crest exactly, just rendered with a dotted pattern.
-static void DrawSpectrumCurve(const uint8_t *topY)
+static void __attribute__((unused)) DrawSpectrumCurve(const uint8_t *topY)
 {
     // Pass 1: update peakHoldY[] from topY[] before rendering so that the
     // bridging in Pass 2 already sees fully-updated neighbour values.
@@ -2017,7 +2017,14 @@ static void RenderSpectrum()
     BuildCurrentSpectrumTopY(topY);
     DrawTicks();
     DrawArrow(arrowX);
+#ifdef ENABLE_OLAFI
+    /* losehu draws one solid RSSI column for each sample, without peak hold. */
+    for (uint8_t x = 0; x < 128; ++x)
+        if (topY[x] <= DrawingEndY)
+            UI_DrawLineBuffer(gFrameBuffer, x, topY[x], x, DrawingEndY, 1);
+#else
     DrawSpectrumCurve(topY);
+#endif
     DrawF(peak.f);
     DrawNums();
     DrawRssiTriggerLevel(topY);

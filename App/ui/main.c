@@ -52,6 +52,9 @@
 #include "ui/main.h"
 #ifdef ENABLE_K10
 #include "app/k10_clock.h"
+#ifdef ENABLE_OLAFI
+#include "scheduler.h"
+#endif
 extern int16_t gK10VfoRssi[2];
 #endif
 #include "ui/ui.h"
@@ -69,11 +72,13 @@ center_line_t center_line = CENTER_LINE_NONE;
     static int8_t RxBlinkLed = 0;
     static int8_t RxBlinkLedCounter;
     static int8_t RxLine;
+#ifndef ENABLE_OLAFI
     static uint32_t RxOnVfofrequency;
+#endif
 
     bool isMainOnlyInputDTMF = false;
 
-    static bool isMainOnly()
+    static bool __attribute__((unused)) isMainOnly()
     {
         return (gEeprom.DUAL_WATCH == DUAL_WATCH_OFF) && (gEeprom.CROSS_BAND_RX_TX == CROSS_BAND_OFF);
     }
@@ -702,7 +707,7 @@ static bool UI_DrawScanProgress(void)
 
 // ----------------------------------------
 
-static void DrawSmallPowerBars(uint8_t *p, unsigned int level)
+static void __attribute__((unused)) DrawSmallPowerBars(uint8_t *p, unsigned int level)
 {
     if(level>6)
         level = 6;
@@ -1278,6 +1283,10 @@ static void UI_MAIN_DrawAprsLines(bool now)
 void UI_MAIN_TimeSlice500ms(void)
 {
     if(gScreenToDisplay==DISPLAY_MAIN) {
+#ifdef ENABLE_OLAFI
+        if (!K10_Clock_EditActive())
+            gUpdateDisplay = true;
+#endif
 #ifdef ENABLE_AGC_SHOW_DATA
         UI_MAIN_PrintAGC(true);
         return;
@@ -1347,7 +1356,7 @@ void UI_MAIN_TimeSlice500ms(void)
 
 // ----------------------------------------
 
-static void UI_FormatFrequency(uint32_t freq, char *buffer) {
+static void __attribute__((unused)) UI_FormatFrequency(uint32_t freq, char *buffer) {
     sprintf(buffer, "%3u.%05u", freq / 100000, freq % 100000);
 }
 
@@ -1487,6 +1496,10 @@ static void UI_PrintActionPickerLabel(uint8_t index, uint8_t line, bool big)
 }
 #endif
 
+#ifdef ENABLE_OLAFI
+#include "ui/olafi_main.inc"
+#endif
+
 void UI_DisplayMain(void)
 {
 #ifdef ENABLE_K10
@@ -1556,6 +1569,9 @@ void UI_DisplayMain(void)
     UI_DisplayUnlockKeyboard(MAIN_CENTER_LN(5, 3));
 #endif
 
+#ifdef ENABLE_OLAFI
+    olafi_draw_main();
+#else
     unsigned int activeTxVFO = gRxVfoIsActive ? gEeprom.RX_VFO : gEeprom.TX_VFO;
 
     for (unsigned int vfo_num = 0; vfo_num < 2; vfo_num++)
@@ -2682,4 +2698,5 @@ void UI_DisplayMain(void)
 #ifdef ENABLE_K10
 #endif
     ST7565_BlitFullScreen();
+#endif
 }

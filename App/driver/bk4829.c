@@ -38,7 +38,15 @@
 #define PIN_SDA GPIO_MAKE_PIN(GPIOB, LL_GPIO_PIN_9)
 #endif
 
+#ifdef ENABLE_OLAFI
+#include "apps/olafi_mdc/mdc_codec.h"
+#include "driver/py25q16.h"
+#include "ui/olafi_resources.h"
+#include "scheduler.h"
+#include "radio.h"
+#else
 static const uint16_t FSK_RogerTable[7] = {0xF1A2, 0x7446, 0x61A4, 0x6544, 0x4E8A, 0xE044, 0xEA84};
+#endif
 
 //static const uint8_t DTMF_TONE1_GAIN = 65;
 //static const uint8_t DTMF_TONE2_GAIN = 93;
@@ -1893,8 +1901,81 @@ static void BK4819_PlayRogerNormal(BK4819_FilterBandwidth_t Bandwidth)
 }
 
 
+#ifdef ENABLE_OLAFI
+static uint8_t mdcCount;
+static uint8_t mdcRx[MDC_DATA + 2u];
+static bool mdcActive;
+uint16_t gOlafiMdcHeard;
+uint32_t gOlafiMdcTime;
+
+static void mdc_restart(void)
+{
+    BK4819_WriteRegister(0x59, 0xc008u);
+    BK4819_WriteRegister(0x59, 0x1008u);
+    mdcCount = 0;
+}
+
+uint16_t BK4819_MdcRxSetup(uint16_t mask)
+{
+    const bool enabled = gEeprom.ROGER == ROGER_MODE_MDC && gRxVfo->Modulation == MODULATION_FM;
+    if (!enabled) {
+        if (mdcActive) {
+            BK4819_WriteRegister(0x59, 0);
+            BK4819_WriteRegister(0x58, 0);
+            BK4819_WriteRegister(0x70, 0);
+        }
+        mdcActive = false;
+        return mask;
+    }
+    mdcActive = true;
+    static const uint16_t sequence[] = {0x3f03u, 0, 0xfb72u, 0x4099u, 0xa730u, 0x0f00u, 0x0201u};
+    for (uint8_t i = 0; i < ARRAY_SIZE(sequence); ++i)
+        if (i != 1) BK4819_WriteRegister(0x58u + i, sequence[i]);
+    BK4819_WriteRegister(0x70, 0xe0u);
+    BK4819_WriteRegister(0x72, 0x3065u);
+    mdc_restart();
+    return mask | BK4819_REG_3F_FSK_RX_SYNC | BK4819_REG_3F_FSK_FIFO_ALMOST_FULL | BK4819_REG_3F_FSK_RX_FINISHED;
+}
+
+void BK4819_MdcRxInterrupt(uint16_t flags)
+{
+    if (!mdcActive) return;
+    if (flags & BK4819_REG_02_FSK_RX_SYNC) mdcCount = 0;
+    const bool done = (flags & BK4819_REG_02_FSK_RX_FINISHED) != 0;
+    unsigned words = done ? sizeof(mdcRx) / 2u : (flags & BK4819_REG_02_FSK_FIFO_ALMOST_FULL) != 0;
+    while (words-- && mdcCount < sizeof(mdcRx)) {
+        const uint16_t word = BK4819_ReadRegister(0x5f);
+        mdcRx[mdcCount++] = (uint8_t)word;
+        mdcRx[mdcCount++] = (uint8_t)(word >> 8);
+    }
+    if (done || mdcCount == sizeof(mdcRx)) {
+        uint8_t op, arg;
+        uint16_t id;
+        if (mdcCount >= MDC_DATA + 1u && mdc_decode(mdcRx, &op, &arg, &id)) {
+            gOlafiMdcHeard = id;
+            gOlafiMdcTime = SCHEDULER_GetTick10ms();
+        }
+        mdc_restart();
+    }
+}
+
+void BK4819_PlayMdc(bool start)
+{
+#else
 void BK4819_PlayRogerMDC(void)
 {
+#endif
+#ifdef ENABLE_OLAFI
+    uint16_t id;
+    PY25Q16_ReadBuffer(OLAFI_MDC_ID_ADDR, &id, sizeof(id));
+    if (!id || id == UINT16_MAX)
+        return;
+    uint8_t frame[MDC_FRAME];
+    mdc_encode(frame, 1u, start ? 0x80u : 0u, id);
+    const uint16_t css = BK4819_ReadRegister(0x51);
+    BK4819_WriteRegister(0x51, 0);
+    BK4819_WriteRegister(0x59, 0);
+#endif
     struct reg_value {
         BK4819_REGISTER_t reg;
         uint16_t value;
@@ -1909,7 +1990,11 @@ void BK4819_PlayRogerMDC(void)
                                         // TX FFSK 1200/1800
         { BK4819_REG_72, 0x3065 },  // Set Tone-2 to 1200Hz
         { BK4819_REG_70, 0x00C3 },  // Enable Tone-2 and Set Tone2 Gain
+#ifdef ENABLE_OLAFI
+        { BK4819_REG_5D, (MDC_FRAME - 1u) << 8 },
+#else
         { BK4819_REG_5D, 0x0D00 },  // Set FSK data length to 13 bytes
+#endif
         { BK4819_REG_59, 0x8068 },  // 4 byte sync length, 6 byte preamble, clear TX FIFO
         { BK4819_REG_59, 0x0068 },  // Same, but clear TX FIFO is now unset (clearing done)
         { BK4819_REG_5A, 0x5555 },  // First two sync bytes
@@ -1923,22 +2008,32 @@ void BK4819_PlayRogerMDC(void)
         BK4819_WriteRegister(RogerMDC_Configuration[i].reg, RogerMDC_Configuration[i].value);
     }
 
-    // Send the data from the roger table
-    for (unsigned int i = 0; i < ARRAY_SIZE(FSK_RogerTable); i++) {
+#ifdef ENABLE_OLAFI
+    for (unsigned i = 0; i < sizeof(frame); i += 2)
+        BK4819_WriteRegister(BK4819_REG_5F, frame[i] | (uint16_t)frame[i + 1u] << 8);
+#else
+    for (unsigned int i = 0; i < ARRAY_SIZE(FSK_RogerTable); i++)
         BK4819_WriteRegister(BK4819_REG_5F, FSK_RogerTable[i]);
-    }
+#endif
 
     SYSTEM_DelayMs(20);
 
     // 4 sync bytes, 6 byte preamble, Enable FSK TX
     BK4819_WriteRegister(BK4819_REG_59, 0x0868);
 
+#ifdef ENABLE_OLAFI
+    SYSTEM_DelayMs(260);
+#else
     SYSTEM_DelayMs(180);
+#endif
 
     // Stop FSK TX, reset Tone-2, disable FSK
     BK4819_WriteRegister(BK4819_REG_59, 0x0068);
     BK4819_WriteRegister(BK4819_REG_70, 0x0000);
     BK4819_WriteRegister(BK4819_REG_58, 0x0000);
+#ifdef ENABLE_OLAFI
+    BK4819_WriteRegister(0x51, css);
+#endif
 }
 
 void BK4819_PlayRoger(BK4819_FilterBandwidth_t Bandwidth)
@@ -1946,7 +2041,11 @@ void BK4819_PlayRoger(BK4819_FilterBandwidth_t Bandwidth)
     if (gEeprom.ROGER == ROGER_MODE_ROGER) {
         BK4819_PlayRogerNormal(Bandwidth);
     } else if (gEeprom.ROGER == ROGER_MODE_MDC) {
+#ifdef ENABLE_OLAFI
+        BK4819_PlayMdc(false);
+#else
         BK4819_PlayRogerMDC();
+#endif
     }
 }
 

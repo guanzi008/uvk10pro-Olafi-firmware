@@ -17,6 +17,9 @@
 #include <assert.h>
 
 #include "font.h"
+#ifdef ENABLE_OLAFI
+#include "ui/fonts/losehu/ascii.inc"
+#endif
 #include "fw_assets.h"
 
 // removed last and middle column which was all 0x00
@@ -404,6 +407,7 @@ void FONT_DrawBigGlyph(uint8_t glyph, uint8_t *top, uint8_t *bottom)
     #define FONT_BIG_DIGITS_SETS 1u
 #endif
 
+#ifndef ENABLE_OLAFI
 static const uint8_t gFontBigDigitsCompact[FONT_BIG_DIGITS_SETS][11][26 - 6] FW_ASSET =
 {
     {   // Terminus font
@@ -449,6 +453,8 @@ static const uint8_t gFontBigDigitsCompact[FONT_BIG_DIGITS_SETS][11][26 - 6] FW_
 #endif
 };
 
+#endif
+
 #define FONT_BIG_DIGIT_GLYPH_COUNT   11u
 #define FONT_BIG_DIGIT_CELL_WIDTH    13u
 #define FONT_BIG_DIGIT_COMPACT_WIDTH 10u
@@ -475,7 +481,12 @@ void FONT_DrawBigDigit(uint8_t font, uint8_t glyph, uint8_t *top, uint8_t *botto
     font = 0;
 #endif
     {
+#ifdef ENABLE_OLAFI
+        data = gOlafiDigits[glyph];
+        (void)font;
+#else
         data = gFontBigDigitsCompact[font][glyph];
+#endif
         top += 2;
         bottom += 2;
     }

@@ -179,6 +179,13 @@ uint8_t  BK4819_GetCTCType(void);
 void     BK4819_SendFSKData(uint16_t *pData, uint8_t words);
 void     BK4819_PrepareFSKReceive(void);
 
+#ifdef ENABLE_OLAFI
+void BK4819_PlayMdc(bool start);
+uint16_t BK4819_MdcRxSetup(uint16_t mask);
+void BK4819_MdcRxInterrupt(uint16_t flags);
+extern uint16_t gOlafiMdcHeard;
+extern uint32_t gOlafiMdcTime;
+#endif
 void     BK4819_PlayRoger(BK4819_FilterBandwidth_t Bandwidth);
 
 void     BK4819_Enable_AfDac_DiscMode_TxDsp(void);

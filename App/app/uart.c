@@ -24,6 +24,10 @@
     #include "app/fm.h"
 #endif
 #include "app/uart.h"
+#ifdef ENABLE_OLAFI
+#include "ui/language.h"
+#include "ui/olafi_resources.h"
+#endif
 #ifdef ENABLE_AIRCOPY_UART
 #include "app/aircopy.h"
 #endif
@@ -234,7 +238,11 @@ typedef union
     static bool    gK10Session;                          /* 0x02D7 seen */
     static bool k10_stock_id(uint16_t id)
     {
-        return (id >= 0x02BCu && id <= 0x02E1u) || id == 0x05DDu ||
+        return
+#ifdef ENABLE_OLAFI
+               id == 0x02E2u ||
+#endif
+               (id >= 0x02BCu && id <= 0x02E1u) || id == 0x05DDu ||
                id == 0x0514u || id == 0x051Bu || id == 0x051Du ||
                id == 0x07A0u || id == 0x07A2u ||
                (id >= 0x07C0u && id <= 0x07E0u);
@@ -1149,6 +1157,41 @@ static bool K10_StockCommand(uint32_t Port, uint8_t *b)
         return true;
     }
 
+#ifdef ENABLE_OLAFI
+    case 0x02E2: {  /* USB-only write inside the Olafi resource partition. */
+        if (Port != UART_PORT_VCP || rd16(b + 2) < 12u ||
+            rd32(b + 12) != *k10_ts(Port) || gCurrentFunction == FUNCTION_TRANSMIT ||
+            (bHasCustomAesKey && gIsLocked))
+            return true;
+        const uint32_t addr = rd32(b + 4);
+        const uint16_t n = rd16(b + 8);
+        if (addr < OLAFI_RES_BASE || addr >= OLAFI_RES_END || n > 128u ||
+            n > OLAFI_RES_END - addr || rd16(b + 2) != 12u + n)
+            return true;
+        const bool probe = rd16(b + 10) == 0x100u && !n && addr == OLAFI_RES_BASE;
+        if (probe) {
+            /* Version probe. Never erase or program. */
+        } else if (rd16(b + 10) != 0) {
+            return true;
+        } else if (n) {
+            if (addr < OLAFI_RES_BASE + OLAFI_RES_HEADER_SIZE)
+                PY25Q16_WriteBuffer(addr, b + 16, n, false);
+            else
+                PY25Q16_WriteBuffer(addr, b + 16, n, true);
+        } else if ((addr & 4095u) == 0) {
+            PY25Q16_SectorErase(addr);
+        } else {
+            return true;
+        }
+        if (!probe && addr < OLAFI_RES_BASE + OLAFI_RES_HEADER_SIZE) {
+            ZH_RefreshLanguage();
+            gUpdateDisplay = true;
+        }
+        memcpy(r + 4, b + 4, 4);
+        k10_reply(Port, 0x02E3, r, 4);
+        return true;
+    }
+#endif
     case 0x02C5: {
         if (Port != UART_PORT_BLE || !gK10ChannelProgramming || !k10_ble_handshake ||
             gCurrentFunction == FUNCTION_TRANSMIT || (bHasCustomAesKey && gIsLocked) ||

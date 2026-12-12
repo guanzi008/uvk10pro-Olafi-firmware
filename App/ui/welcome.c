@@ -26,9 +26,13 @@
 #include "settings.h"
 #include "misc.h"
 #include "ui/helper.h"
+#include "ui/language.h"
 #include "ui/welcome.h"
 #ifdef ENABLE_K10_ZH
 #include "ui/k10_zh.h"
+#endif
+#ifdef ENABLE_OLAFI
+#include "driver/mb_flash.h"
 #endif
 #include "ui/status.h"
 #include "version.h"
@@ -50,17 +54,33 @@
 #define LOGO_HEADER_SIZE    8
 #define LOGO_BITMAP_ADDR    (LOGO_FLASH_ADDR + LOGO_HEADER_SIZE)
 
-static void UI_LoadLogo(void)
+static bool UI_LoadLogo(void)
 {
+#ifdef ENABLE_OLAFI
+    uint32_t header[2];
+    uint8_t *bitmap = PY25Q16_OverlayBuffer();
+    PY25Q16_ReadBuffer(LOGO_FLASH_ADDR, header, sizeof(header));
+    if (header[0] != 0x31474c4fu)  /* OLG1 */
+        return false;
+    PY25Q16_ReadBuffer(LOGO_BITMAP_ADDR, bitmap, 1024u);
+    PY25Q16_InvalidateCache();
+    if (MB_Crc32Bytes(bitmap, 1024u) != header[1])
+        return false;
+    memcpy(gStatusLine, bitmap, sizeof(gStatusLine));
+    memcpy(gFrameBuffer, bitmap + sizeof(gStatusLine), sizeof(gFrameBuffer));
+#else
     // Skip 8-byte header, then read 128x64 bitmap (1024 B):
     // page 0 -> gStatusLine, pages 1..7 -> gFrameBuffer.
     PY25Q16_ReadBuffer(LOGO_BITMAP_ADDR, gStatusLine, sizeof(gStatusLine));
     PY25Q16_ReadBuffer(LOGO_BITMAP_ADDR + sizeof(gStatusLine), gFrameBuffer, sizeof(gFrameBuffer));
+#endif
+    return true;
 }
 
 void UI_DisplayLogo(void)
 {
-    UI_LoadLogo();
+    if (!UI_LoadLogo())
+        return;
     ST7565_BlitStatusLine();
     ST7565_BlitFullScreen();
 }
@@ -244,10 +264,15 @@ static void draw_version_label(void)
 {
 #ifdef ENABLE_K10_ZH
     if (!LCD_IS_ENGLISH) {
+#ifdef ENABLE_OLAFI
+        ZH_Draw(DisplayVersion, 0, LCD_WIDTH - 1, 32, 6);
+        return;
+#else
         char label[24];
         sprintf(label, "%s %s", LCD_STR("TonTo", "通透"), TONTO_VERSION);
         ZH_Draw(label, 0, LCD_WIDTH - 1, 32, 6);
         return;
+#endif
     }
 #endif
     const char *const kCapsule = DisplayVersion;
@@ -306,8 +331,8 @@ __attribute__((noinline)) void UI_DisplayWelcome(void)
     }
 #endif
 #ifdef ENABLE_FEAT_F4HWN_LOGO
-    else if (gEeprom.POWER_ON_DISPLAY_MODE == POWER_ON_DISPLAY_MODE_LOGO) {
-        UI_LoadLogo();
+    else if (gEeprom.POWER_ON_DISPLAY_MODE == POWER_ON_DISPLAY_MODE_LOGO && UI_LoadLogo()) {
+        /* The logo already filled both display buffers. */
     }
 #endif
     else {
@@ -324,6 +349,10 @@ __attribute__((noinline)) void UI_DisplayWelcome(void)
         // 0x0EC0
         PY25Q16_ReadBuffer(SETTINGS_BOOT_MESSAGE_LINE2_ADDR, WelcomeString1, 16);
         WelcomeString1[16] = '\0';
+#ifdef ENABLE_OLAFI
+        if ((uint8_t)WelcomeString0[0] == 0xffu) WelcomeString0[0] = '\0';
+        if ((uint8_t)WelcomeString1[0] == 0xffu) WelcomeString1[0] = '\0';
+#endif
 
         sprintf(WelcomeString2, "%u.%02uV %u%%",
                 gBatteryVoltageAverage / 100,
@@ -364,8 +393,13 @@ __attribute__((noinline)) void UI_DisplayWelcome(void)
             }
         }
 
+#ifdef ENABLE_OLAFI
+        ZH_Draw(WelcomeString0, 0, LCD_WIDTH - 1, 0, 6);
+        ZH_Draw(WelcomeString1, 0, LCD_WIDTH - 1, 16, 6);
+#else
         UI_PrintString(WelcomeString0, 0, 127, 0, 10);
         UI_PrintString(WelcomeString1, 0, 127, 2, 10);
+#endif
 
 #ifdef ENABLE_FEAT_F4HWN
         draw_version_label();

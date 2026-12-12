@@ -23,6 +23,10 @@
 #include "driver/st7565.h"
 #include "external/printf/printf.h"
 #include "font.h"
+#include "ui/language.h"
+#ifdef ENABLE_OLAFI
+#include "ui/fonts/losehu/ascii.inc"
+#endif
 #include "fw_assets.h"
 #include "ui/helper.h"
 #include "ui/inputbox.h"
@@ -106,6 +110,14 @@ void UI_PrintStringBuffer(const char *pString, uint8_t *buffer, const uint8_t *f
 {
     const size_t Length = strlen(pString);
     const unsigned int char_spacing = FONT_SMALL_PITCH;
+#ifdef ENABLE_OLAFI
+    (void)font;
+    for (size_t i = 0; i < Length; i++) {
+        const uint8_t c = (uint8_t)pString[i];
+        if (c > ' ' && c < 127)
+            memcpy(buffer + i * char_spacing + 1u, gOlafiAscii[c - 33], 6);
+    }
+#else
 #ifdef ENABLE_K10
 #ifdef ENABLE_SMALL_BOLD
     if (!LCD_IS_ENGLISH && font != gFontSmallBoldPacked)   /* bold keeps the F4HWN bold font (7 px pitch) */
@@ -144,6 +156,7 @@ void UI_PrintStringBuffer(const char *pString, uint8_t *buffer, const uint8_t *f
 #endif
         }
     }
+#endif
 }
 
 #ifdef ENABLE_FEAT_F4HWN_SET_FNT
@@ -153,7 +166,10 @@ void UI_PrintStringWithFont(const char *pString, uint8_t Start, uint8_t End,
 void UI_PrintString(const char *pString, uint8_t Start, uint8_t End, uint8_t Line, uint8_t Width)
 #endif
 {
-#ifdef ENABLE_K10_ZH
+#if defined(ENABLE_OLAFI)
+    ZH_Draw(pString, Start, End, Line * 8u + 2u, Width);
+    return;
+#elif defined(ENABLE_K10_ZH)
     if (ZH_HasText(pString)) { ZH_Draw(pString, Start, End, Line * 8u + 2u, Width); return; }
 #endif
     size_t i;
@@ -399,7 +415,11 @@ static void sort(int16_t *a, int16_t *b)
         uint8_t glyph[3];
 
         c -= 0x20;
+#ifdef ENABLE_OLAFI
+        memcpy(glyph, gOlafiTiny[c], sizeof(glyph));
+#else
         FW_ASSETS_Read(gFont3x5[c], glyph, sizeof(glyph));
+#endif
         for (int i = 0; i < 3; ++i) {
           pixels = glyph[i];
           for (int j = 0; j < 6; ++j) {

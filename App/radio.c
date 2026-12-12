@@ -954,6 +954,9 @@ void RADIO_SetupRegisters(bool switchToForeground)
     //RADIO_SetupAGC(false, false);
 
     // enable/disable BK4819 selected interrupts
+#ifdef ENABLE_OLAFI
+    InterruptMask = BK4819_MdcRxSetup(InterruptMask);
+#endif
     BK4819_WriteRegister(BK4819_REG_3F, InterruptMask);
 
     FUNCTION_Init();

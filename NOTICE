@@ -1,3 +1,12 @@
+Olafi firmware for Quansheng UV-K10 Pro
+
+Olafi contains work derived from the losehu UV-K5/K6 firmware at
+49222a9f431a006dfaaaa665b839e4953b1a1882. LCD glyphs and Pinyin data retain
+their upstream attribution. Olafi adapts the menu and VFO presentation,
+FFSK SMS, MDC1200 and the precomputed Doppler pass format for UV-K10 Pro.
+https://github.com/losehu/uv-k5-firmware-custom
+See App/ui/fonts/losehu/NOTICE for the imported data paths.
+
 F4HWN Edition Fusion firmware for Quansheng UV-K1 and UV-K5 V3
 ================================================================
 

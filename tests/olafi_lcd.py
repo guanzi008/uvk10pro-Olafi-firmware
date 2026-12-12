@@ -1,0 +1,158 @@
+"""Replay real Olafi Thumb LCD code against the imported losehu glyph data."""
+import argparse
+from pathlib import Path
+import struct
+import zlib
+
+from k10_panel_elf import Radio, SCRATCH, layout
+
+ROOT = Path(__file__).resolve().parents[1]
+RESOURCE = 0x102000
+
+
+class OlafiDisplay(Radio):
+    def __init__(self, build):
+        super().__init__(build / "f4hwn.k10.elf")
+        self.nor.extend(b"\xff" * (0x200000 - len(self.nor)))
+        raw = next(name for name in self.sym if name.split(".")[0] == "ReadBufferRaw")
+        self.hook(raw, self.read)
+        idle = next(name for name in self.sym if name.split(".")[0] == "WaitWIP")
+        self.hook(idle, lambda *_: None)
+        for name in ("ST7565_BlitFullScreen", "ST7565_BlitStatusLine",
+                     "RADIO_ConfigureSquelchAndOutputPower", "BACKLIGHT_TurnOn", "ST7565_ContrastAndInv"):
+            if name in self.sym:
+                self.hook(name, lambda *_: None)
+
+    def frame(self):
+        return (bytes(self.cpu.mem_read(self.sym["gStatusLine"], 128)) +
+                bytes(self.cpu.mem_read(self.sym["gFrameBuffer"], 896)))
+
+    def set_byte(self, name, value):
+        self.cpu.mem_write(self.sym[name], bytes([value]))
+
+    def put(self, text):
+        self.cpu.mem_write(SCRATCH, text.encode("gb2312") + b"\0")
+        return SCRATCH
+
+
+def pixel(frame, x, y):
+    return bool(frame[y // 8 * 128 + x] & (1 << (y % 8)))
+
+
+def glyph_pixel(raw, character, x, y):
+    high, low = character.encode("gb2312")
+    ordinal = (high - 0xb0) * 94 + low - 0xa1 - (5 if high >= 0xd8 else 0)
+    bit = ordinal * 132 + y * 11 + x
+    return bool(raw[bit // 8] & (1 << (bit % 8)))
+
+
+def png(path, frame):
+    scale = 3
+    pixels = bytearray()
+    for y in range(64 * scale):
+        pixels.append(0)
+        for x in range(128 * scale):
+            pixels.extend((29, 51, 35) if pixel(frame, x // scale, y // scale) else (213, 230, 186))
+
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" +
+                     chunk(b"IHDR", struct.pack(">IIBBBBB", 128 * scale, 64 * scale, 8, 2, 0, 0, 0)) +
+                     chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b""))
+
+
+def check(build, out):
+    screen = OlafiDisplay(build)
+    pack = (build / "OlafiLCD.bin").read_bytes()
+    screen.call("ZH_RefreshLanguage")
+    assert screen.byte("gK10English") == 1
+    screen.nor[RESOURCE:RESOURCE + len(pack)] = pack
+    screen.nor[RESOURCE + 12] ^= 1
+    screen.call("ZH_RefreshLanguage")
+    assert screen.byte("gK10English") == 1
+    screen.nor[RESOURCE + 12] ^= 1
+    screen.call("ZH_RefreshLanguage")
+    assert screen.byte("gK10English") == 0
+    raw = (ROOT / "App/ui/fonts/losehu/gb2312.dat").read_bytes()
+
+    for char in ("中", "巅", "频", "验"):
+        screen.call("UI_DisplayClear")
+        screen.call("ZH_Draw", screen.put(char), 0, 0, 4)
+        frame = screen.frame()
+        assert any(frame)
+        for x in range(11):
+            for y in range(12):
+                assert pixel(frame, x, y + 12) == glyph_pixel(raw, char, x, y), (char, x, y)
+
+    # Candidate order comes from the upstream spelling table.
+    code = 1
+    for digit in "94664":
+        code = (code << 3) | (int(digit) - 2)
+    candidates = screen.call("ZH_PinyinCandidates", code, 0, SCRATCH)
+    data = screen.cpu.mem_read(SCRATCH, candidates * 2)
+    assert candidates > 0 and "中" in b"".join(bytes(data[i:i + 2])[::-1] for i in range(0, len(data), 2)).decode("gb2312")
+
+    offset, vfo_size, channel, dual, display_mode, name_freq = layout(build, [
+        "offsetof(__typeof__(gEeprom),VfoInfo)", "sizeof(VFO_Info_t)",
+        "offsetof(__typeof__(gEeprom),ScreenChannel)", "offsetof(__typeof__(gEeprom),DUAL_WATCH)",
+        "offsetof(__typeof__(gEeprom),CHANNEL_DISPLAY_MODE)", "MDF_NAME_FREQ",
+    ])
+    ee = screen.sym["gEeprom"]
+    screen.cpu.mem_write(ee + dual, b"\x01")
+    screen.cpu.mem_write(ee + display_mode, bytes([name_freq]))
+    for v, name, freq in ((0, "中国无线电", 43880000), (1, "应急中继", 14550000)):
+        screen.nor[v * 16:(v + 1) * 16] = struct.pack("<I", freq) + bytes(12)
+        screen.nor[0x8000 + v * 2:0x8002 + v * 2] = bytes(2)
+        screen.nor[0x4000 + v * 16:0x4010 + v * 16] = name.encode("gb2312").ljust(16, b"\0")
+        screen.call("RADIO_InitInfo", ee + offset + v * vfo_size, v, freq)
+        screen.cpu.mem_write(ee + channel + v * 2, struct.pack("<H", v))
+    screen.call("RADIO_SelectVfos")
+    screen.call("UI_DisplayMain")
+    status_symbol = next((name for name in screen.sym if name == "UI_DisplayStatus.part.0"), None)
+    if status_symbol:
+        screen.set_byte("gBatteryDisplayLevel", 4)
+        screen.call(status_symbol)
+    frame = screen.frame()
+    for start in (8, 40):
+        assert any(pixel(frame, x, y) for x in range(32, 126) for y in range(start, start + 12))
+        assert not any(pixel(frame, x, y) for x in range(32, 126) for y in range(start + 12, start + 16))
+        assert any(pixel(frame, x, y) for x in range(32, 126) for y in range(start + 16, start + 23))
+    out.mkdir(parents=True, exist_ok=True)
+    png(out / "olafi-screen.png", frame)
+
+    menu = layout(build, ["CAT_ALL", "MENU_LEVEL_ITEMS", "MENU_R_DCS", "MENU_STEP"])
+    screen.set_byte("gMenuCategory", menu[0])
+    screen.set_byte("gMenuLevel", menu[1])
+    screen.call("UI_MENU_BuildView")
+    screen.set_byte("gMenuCursor", 1)
+    assert screen.call("UI_MENU_GetCurrentMenuId") == menu[3]
+    screen.set_byte("gMenuCursor", 2)
+    assert screen.call("UI_MENU_GetCurrentMenuId") == menu[2]
+    screen.call("MENU_ShowCurrentSetting")
+    screen.call("UI_DisplayMenu")
+    frame = screen.frame()
+    assert any(pixel(frame,x,y) for x in range(48) for y in range(8,20))
+    assert any(pixel(frame,x,y) for x in range(48) for y in range(22,34))
+    assert not any(pixel(frame,x,y) for x in range(48) for y in (20,21))
+    png(out / "olafi-menu.png", frame)
+
+    mode, image = layout(build, ["offsetof(__typeof__(gEeprom),POWER_ON_DISPLAY_MODE)",
+                                 "POWER_ON_DISPLAY_MODE_LOGO"])
+    screen.cpu.mem_write(ee + mode, bytes([image]))
+    bitmap = bytes([0x15, 0x80, 0x00, 0x7e]) * 256
+    screen.nor[0x11000:0x11408] = struct.pack("<4sI", b"OLG1", zlib.crc32(bitmap)) + bitmap
+    screen.call("UI_DisplayWelcome")
+    assert screen.frame() == bitmap
+    screen.nor[0x11004] ^= 1
+    screen.call("UI_DisplayWelcome")
+    assert screen.frame() != bitmap
+    print("Olafi LCD font vectors, Pinyin, dual VFO gutters, menu order and boot logo CRC passed")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("build", type=Path)
+    parser.add_argument("--frames", type=Path, required=True)
+    args = parser.parse_args()
+    check(args.build, args.frames)

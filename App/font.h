@@ -58,7 +58,7 @@ void FONT_DrawBigDigit(uint8_t font, uint8_t glyph, uint8_t *top, uint8_t *botto
 extern const uint8_t gFont3x5[96][3];
 
 #define FONT_SMALL_WIDTH       6u
-#ifdef ENABLE_K10
+#if defined(ENABLE_K10) && !defined(ENABLE_OLAFI)
 #include "ui/language.h"
 #define FONT_SMALL_PITCH       LCD_TEXT(7u,6u)    /* stock K10 font: 5 px glyph + 1 */
 extern const uint8_t gFontSmallK10[95][5];

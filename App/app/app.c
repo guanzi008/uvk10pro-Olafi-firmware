@@ -1164,6 +1164,10 @@ static void CheckRadioInterrupts(void)
         } interrupts;
 
         interrupts.__raw = BK4819_ReadRegister(BK4819_REG_02);
+#ifdef ENABLE_OLAFI
+        if (gCurrentFunction != FUNCTION_TRANSMIT)
+            BK4819_MdcRxInterrupt(interrupts.__raw);
+#endif
 
         // 0 = no phase shift
         // 1 = 120deg phase shift
@@ -1829,7 +1833,11 @@ void CheckKeys(void)
     }
     /* K10 left/right: left lowers values and frequency (KEY_DOWN), but in a
      * menu list left must go to the previous entry, i.e. KEY_UP (user M10) */
-    if (gScreenToDisplay == DISPLAY_MENU && !gIsInSubMenu) {
+    if (gScreenToDisplay == DISPLAY_MENU && !gIsInSubMenu
+#ifdef ENABLE_OLAFI
+        && gEeprom.SET_NAV
+#endif
+    ) {
         if (Key == KEY_UP)        Key = KEY_DOWN;
         else if (Key == KEY_DOWN) Key = KEY_UP;
     }
@@ -2826,7 +2834,11 @@ static void ProcessKey(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
     }
 
 #ifdef ENABLE_FEAT_F4HWN // For F + SIDE1 or F + SIDE2
-    if (gWasFKeyPressed && (Key == KEY_PTT || Key == KEY_EXIT)) { 
+    if (gWasFKeyPressed && (Key == KEY_PTT || (Key == KEY_EXIT
+#ifdef ENABLE_OLAFI
+        && gScreenToDisplay != DISPLAY_MAIN
+#endif
+        ))) {
 #else
     if (gWasFKeyPressed && (Key == KEY_PTT || Key == KEY_EXIT || Key == KEY_SIDE1 || Key == KEY_SIDE2)) { 
 #endif

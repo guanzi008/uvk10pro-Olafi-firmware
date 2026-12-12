@@ -193,10 +193,13 @@ const char gSubMenu_PONMSG[][8] FW_ASSET =
 #endif
     LCD_LABEL(L_MESSAGE, "MESSAGE", "文字"),
     LCD_LABEL(L_VOLTAGE, "VOLTAGE", "电压"),
-#ifdef ENABLE_FEAT_F4HWN_LOGO
+#if defined(ENABLE_FEAT_F4HWN_LOGO) && !defined(ENABLE_OLAFI)
     LCD_LABEL(L_LOGO, "LOGO", "图标"),
 #endif
-    LCD_LABEL(L_NONE, "NONE", "无")
+    LCD_LABEL(L_NONE, "NONE", "无"),
+#ifdef ENABLE_OLAFI
+    LCD_LABEL(L_LOGO, "LOGO", "图标"),
+#endif
 };
 
 #if defined(ENABLE_FEAT_F4HWN) && defined(ENABLE_FEAT_F4HWN_LOGO_SAV)
@@ -718,6 +721,17 @@ static void UI_MENU_DrawCategories(void)
 // Construit la "vue" courante = table position affichee -> index MenuList.
 // Unique endroit qui fixe gMenuListCount + gMenuIndices.
 // CAT_ALL (defaut) = liste plate, identite -> ordre/numeros d'origine preserves.
+#ifdef ENABLE_OLAFI
+static const struct {
+    uint8_t id;
+    const char *en, *zh;
+} olafi_menu[] = {
+#define OLAFI_MENU(id, en, zh) {id, en, zh},
+#include "ui/olafi_menu.inc"
+#undef OLAFI_MENU
+};
+#endif
+
 void UI_MENU_BuildView(void)
 {
     gMenuListCount = 0;
@@ -736,11 +750,26 @@ void UI_MENU_BuildView(void)
     }
 #endif
 
+#ifdef ENABLE_OLAFI
+    for (unsigned k = 0; k < ARRAY_SIZE(olafi_menu); ++k) {
+        const uint8_t index = menu_find_idx(olafi_menu[k].id);
+        if (index != 0xffu)
+            gMenuIndices[gMenuListCount++] = index;
+    }
+#endif
+
     for (uint8_t i = 0; MenuListId[i] != 0xFF; i++)
     {
         if (!gF_LOCK && MenuListId[i] == FIRST_HIDDEN_MENU_ITEM)
             break;
 
+#ifdef ENABLE_OLAFI
+        bool present = false;
+        for (uint8_t k = 0; k < gMenuListCount; ++k)
+            present |= gMenuIndices[k] == i;
+        if (present)
+            continue;
+#endif
         gMenuIndices[gMenuListCount++] = i;
     }
 }
@@ -935,11 +964,13 @@ static void UI_MENU_DrawScanMixEditor(void)
 }
 
 // Name of MenuList entry `index`, read into `buffer` (MENU_NAME_SIZE bytes).
+#ifndef ENABLE_OLAFI
 static const char *UI_MENU_Name(uint8_t index, char *buffer)
 {
     FW_ASSETS_STRCPY(buffer, MenuListName, index);
     return buffer;
 }
+#endif
 
 void UI_DisplayMenu(void)
 {
@@ -978,7 +1009,7 @@ void UI_DisplayMenu(void)
     }
 #endif
 
-#ifdef ENABLE_FEAT_F4HWN
+#if defined(ENABLE_FEAT_F4HWN) && !defined(ENABLE_OLAFI)
     UI_DrawLineBuffer(gFrameBuffer, 48, 0, 48, 55, 1); // Be ware, status zone = 8 lines, the rest = 56 ->total 64
     //UI_DrawLineDottedBuffer(gFrameBuffer, 0, 46, 50, 46, 1);
 
@@ -988,7 +1019,36 @@ void UI_DisplayMenu(void)
     }
 #endif
 
-#ifndef ENABLE_CUSTOM_MENU_LAYOUT
+#ifdef ENABLE_OLAFI
+    const char *name = menuName;
+    FW_ASSETS_STRCPY(menuName, MenuListName, gMenuIndices[gMenuCursor]);
+    for (unsigned k = 0; k < ARRAY_SIZE(olafi_menu); ++k)
+        if (olafi_menu[k].id == m) {
+            name = LCD_STR(olafi_menu[k].en, olafi_menu[k].zh);
+            break;
+        }
+    /* losehu's current-setting view: label and index on the left, value on
+     * the right. Wrap the translated name at glyph boundaries. */
+    char part[9];
+    unsigned pixels = 0, bytes = 0;
+    while (name[bytes] && pixels < 48u) {
+        const bool han = ZH_IsPair((const uint8_t *)name + bytes);
+        if (pixels + (han ? 12u : 7u) > 48u)
+            break;
+        part[bytes] = name[bytes];
+        ++bytes;
+        if (han) { part[bytes] = name[bytes]; ++bytes; }
+        pixels += han ? 12u : 7u;
+    }
+    part[bytes] = 0;
+    ZH_Draw(part, 0, 47, 0, 7);
+    if (name[bytes])
+        ZH_Draw(name + bytes, 0, 47, 14, 7);
+    if (gIsInSubMenu)
+        GUI_DisplaySmallest(">", 42, 34, false, true);
+    sprintf(String, "%2u/%u", gMenuCursor + 1u, gMenuListCount);
+    UI_PrintStringSmallNormal(String, 2, 47, 6);
+#elif !defined(ENABLE_CUSTOM_MENU_LAYOUT)
         // original menu layout
     for (i = 0; i < 3; i++)
         if (gMenuCursor > 0 || i > 0)

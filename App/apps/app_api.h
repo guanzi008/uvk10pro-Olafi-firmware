@@ -544,9 +544,13 @@ typedef struct app_api {
     void (*ui_text_at)(const char *text, unsigned x, unsigned end, unsigned y, unsigned pitch);
     void (*sysinfo_collect)(struct sysinfo_state *, unsigned);
     const bool *fm_shortcut;
+    /* Olafi services. Probe api_size before reading, then check for NULL. */
+    uint32_t (*utc_seconds)(void);
+    bool (*tx_frequency_allowed)(uint32_t frequency_10hz);
 #endif
 } app_api_t;
 #define APP_API_SIZE_K10 424u
+#define APP_API_SIZE_OLAFI 448u
 
 /* Serial ports and serial_ctl state bits (API level 3). */
 enum { APP_SERIAL_USB = 0, APP_SERIAL_KPLUG = 1 };
@@ -570,7 +574,9 @@ _Static_assert(offsetof(app_api_t, handoff) == 356u &&
                offsetof(app_api_t, tx_power) == 400u &&
                offsetof(app_api_t, gps_position) == 404u &&
 #if defined(ENABLE_K10) || defined(APP_K10)
-               offsetof(app_api_t, ui_english) == APP_API_SIZE_K10 && offsetof(app_api_t, fm_shortcut) == 436u && sizeof(app_api_t) == 440u,
+               offsetof(app_api_t, ui_english) == APP_API_SIZE_K10 && offsetof(app_api_t, fm_shortcut) == 436u &&
+               offsetof(app_api_t, utc_seconds) == 440u &&
+               sizeof(app_api_t) == APP_API_SIZE_OLAFI,
 #else
                sizeof(app_api_t) == 408u,
 #endif

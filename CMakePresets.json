@@ -146,6 +146,17 @@
             "cacheVariables": {"ENABLE_K10_ZH": true}
         },
         {
+            "name": "Olafi",
+            "inherits": "K10-ZH",
+            "cacheVariables": {
+                "ENABLE_OLAFI": true,
+                "ENABLE_DTMF_CALLING": true,
+                "ENABLE_FEAT_F4HWN_OVERLAY_BEAM": true,
+                "ENABLE_FEAT_F4HWN_LOGO": true,
+                "EDITION_STRING": "Olafi"
+            }
+        },
+        {
             "name": "Fusion",
             "inherits": "default",
             "cacheVariables": {
@@ -221,6 +232,7 @@
             "configurePreset": "K10"
         },
         {"name": "K10-ZH", "configurePreset": "K10-ZH"},
+        {"name": "Olafi", "configurePreset": "Olafi"},
         {
             "name": "Fusion",
             "configurePreset": "Fusion"

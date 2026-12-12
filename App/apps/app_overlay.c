@@ -23,6 +23,9 @@
 #include "driver/si4732.h"
 #include "app/k10_proto.h"
 #include "app/k10_gps.h"
+#ifdef ENABLE_OLAFI
+#include "app/k10_clock.h"
+#endif
 #endif
 #include "apps/app_config_proxy.h"
 
@@ -150,7 +153,11 @@ enum {
 
 /* Keep the small zero-initialized state together so callbacks can address it
  * from one base. The nonzero RNG seed stays separate to keep this in .bss. */
-#define APP_SHORTCUT_COUNT 6u   /* positions used by app_shortcut_index() */
+#ifdef ENABLE_OLAFI
+#define APP_SHORTCUT_COUNT 9u
+#else
+#define APP_SHORTCUT_COUNT 6u
+#endif   /* positions used by app_shortcut_index() */
 
 static struct {
     uint16_t asset_size;
@@ -1117,6 +1124,12 @@ static uint8_t app_tx_state(void)
     if (gTxVfo->Modulation != MODULATION_FM) return 1;
     return 0;
 }
+#ifdef ENABLE_OLAFI
+static bool app_tx_frequency_allowed(uint32_t frequency_10hz)
+{
+    return TX_freq_check(frequency_10hz) == 0 && app_tx_state() == 0;
+}
+#endif
 static void     app_tx_tone(uint16_t hz) { BK4819_TransmitTone(false, hz); }
 static void     app_tx_mute(bool on)     { if (on) BK4819_EnterTxMute(); else BK4819_ExitTxMute(); }
 static void     app_tx_end(void)         { BK4819_ToggleGpioOut(BK4819_GPIO1_PIN29_PA_ENABLE, false); RADIO_SetupRegisters(true); }
@@ -1381,6 +1394,11 @@ static int8_t app_shortcut_index(uint8_t shortcut)
     if (shortcut == APP_SHORTCUT_BEACON)   return SHORTCUT_POS(2);
     if (shortcut == APP_SHORTCUT_BEAM)     return SHORTCUT_POS(3);
     if (shortcut == APP_SHORTCUT_TONECALL) return SHORTCUT_POS(4);
+#ifdef ENABLE_OLAFI
+    if (shortcut == APP_SHORTCUT_SMS)       return SHORTCUT_POS(6);
+    if (shortcut == APP_SHORTCUT_SATPASSES) return SHORTCUT_POS(7);
+    if (shortcut == APP_SHORTCUT_MDC)       return SHORTCUT_POS(8);
+#endif
     return -1;
 }
 _Static_assert(APP_SLOT_COUNT < 0xFFu, "0xFF marks a shortcut no app holds");
@@ -1615,6 +1633,10 @@ static const app_api_t app_api = {
     .gps_position        = app_gps_position,
 #ifdef ENABLE_K10
     .fm_shortcut      = &fm_shortcut,
+#ifdef ENABLE_OLAFI
+    .utc_seconds = K10_Clock_Utc,
+    .tx_frequency_allowed = app_tx_frequency_allowed,
+#endif
     .si_detect        = SI4732_Detect,
     .si_io            = SI4732_Io,
     .si_patch         = SI4732_LoadSsbPatch,

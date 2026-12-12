@@ -38,10 +38,13 @@ enum POWER_OnDisplayMode_t {
 #endif
     POWER_ON_DISPLAY_MODE_MESSAGE,
     POWER_ON_DISPLAY_MODE_VOLTAGE,
-#ifdef ENABLE_FEAT_F4HWN_LOGO
+#if defined(ENABLE_FEAT_F4HWN_LOGO) && !defined(ENABLE_OLAFI)
     POWER_ON_DISPLAY_MODE_LOGO,
 #endif
     POWER_ON_DISPLAY_MODE_NONE,
+#ifdef ENABLE_OLAFI
+    POWER_ON_DISPLAY_MODE_LOGO,
+#endif
 };
 typedef enum POWER_OnDisplayMode_t POWER_OnDisplayMode_t;
 

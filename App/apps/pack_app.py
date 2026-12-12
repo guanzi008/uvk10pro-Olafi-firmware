@@ -52,6 +52,9 @@ SHORTCUTS = {
     "beacon": cdefine("app_overlay.h", "APP_SHORTCUT_BEACON"),
     "beam": cdefine("app_overlay.h", "APP_SHORTCUT_BEAM"),
     "tonecall": cdefine("app_overlay.h", "APP_SHORTCUT_TONECALL"),
+    "sms": cdefine("app_overlay.h", "APP_SHORTCUT_SMS"),
+    "satpasses": cdefine("app_overlay.h", "APP_SHORTCUT_SATPASSES"),
+    "mdc": cdefine("app_overlay.h", "APP_SHORTCUT_MDC"),
 }
 CAPABILITIES = {
     "sysinfo-collect": cdefine("app_overlay.h", "APP_CAP_SYSINFO_COLLECT"),
