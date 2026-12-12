@@ -16,9 +16,9 @@ from check_k10_build import inspect_app
 ROOT = Path(__file__).resolve().parents[1]
 APPS = ROOT / "App/apps"
 BUILD = ROOT / "build/Olafi"
-DEFAULT = ["olafi_sms", "olafi_mdc", "olafi_passes", "siradio"]
+DEFAULT = ["olafi_sms", "olafi_mdc", "olafi_sat", "siradio"]
 LABELS = {"olafi_sms": "losehu 短信", "olafi_mdc": "MDC1200 信令",
-          "olafi_passes": "自动多普勒", "siradio": "Si4732 短波与广播"}
+          "olafi_passes": "过境表跟踪", "olafi_sat": "多星 TLE 与方位图", "siradio": "Si4732 短波与广播"}
 
 
 def git(*args):
@@ -78,6 +78,8 @@ def package(output, screenshot):
         if path.suffix in {".html", ".css", ".js"}:
             shutil.copyfile(path, output / path.name)
     shutil.copyfile(screenshot, output / "olafi-screen.png")
+    for name in ("olafi-spectrum.png", "olafi-fm.png", "olafi-satellite.png"):
+        shutil.copyfile(screenshot.parent / name, output / name)
     image = BUILD / "f4hwn.k10.bin"
     sp, reset = struct.unpack("<II", image.read_bytes()[:8])
     if not (0x20000000 < sp <= 0x20004000 and sp % 8 == 0 and reset & 1
@@ -85,7 +87,7 @@ def package(output, screenshot):
         raise ValueError("Invalid K10 vector table or image size")
     labelled = BUILD / "Olafi-K10-Pro.bin"
     shutil.copyfile(image, labelled)
-    manifest = {"target": "UV-K10 Pro GPS + SW", "version": "v0.1.0-dev",
+    manifest = {"target": "UV-K10 Pro GPS + SW", "version": "v0.2.0-dev",
                 "commit": git("rev-parse", "HEAD"), "firmware": artifact(labelled, output),
                 "lcd": artifact(BUILD / "OlafiLCD.bin", output), "defaultApps": DEFAULT, "beam": True, "apps": []}
     for info in result:

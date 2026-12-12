@@ -722,11 +722,8 @@ static void UI_MENU_DrawCategories(void)
 // Unique endroit qui fixe gMenuListCount + gMenuIndices.
 // CAT_ALL (defaut) = liste plate, identite -> ordre/numeros d'origine preserves.
 #ifdef ENABLE_OLAFI
-static const struct {
-    uint8_t id;
-    const char *en, *zh;
-} olafi_menu[] = {
-#define OLAFI_MENU(id, en, zh) {id, en, zh},
+static const uint8_t olafi_menu[] = {
+#define OLAFI_MENU(id, en, zh) id,
 #include "ui/olafi_menu.inc"
 #undef OLAFI_MENU
 };
@@ -752,8 +749,8 @@ void UI_MENU_BuildView(void)
 
 #ifdef ENABLE_OLAFI
     for (unsigned k = 0; k < ARRAY_SIZE(olafi_menu); ++k) {
-        const uint8_t index = menu_find_idx(olafi_menu[k].id);
-        if (index != 0xffu)
+        const uint8_t index = UI_MENU_GetMenuIdx(olafi_menu[k]);
+        if (MenuListId[index] == olafi_menu[k])
             gMenuIndices[gMenuListCount++] = index;
     }
 #endif
@@ -979,7 +976,9 @@ void UI_DisplayMenu(void)
     const unsigned int menu_item_x2    = LCD_WIDTH - 1;
     unsigned int       i;
     char               String[64];  // bigger cuz we can now do multi-line in one string (use '\n' char)
+#ifndef ENABLE_OLAFI
     char               menuName[MENU_NAME_SIZE];
+#endif
     char               top_right_badge[16];
     uint8_t            top_right_badge_line = 1;
 
@@ -1020,13 +1019,8 @@ void UI_DisplayMenu(void)
 #endif
 
 #ifdef ENABLE_OLAFI
-    const char *name = menuName;
-    FW_ASSETS_STRCPY(menuName, MenuListName, gMenuIndices[gMenuCursor]);
-    for (unsigned k = 0; k < ARRAY_SIZE(olafi_menu); ++k)
-        if (olafi_menu[k].id == m) {
-            name = LCD_STR(olafi_menu[k].en, olafi_menu[k].zh);
-            break;
-        }
+    char name[32];
+    ZH_Label(name, sizeof(name), MenuListName[gMenuIndices[gMenuCursor]], MENU_NAME_SIZE);
     /* losehu's current-setting view: label and index on the left, value on
      * the right. Wrap the translated name at glyph boundaries. */
     char part[9];
@@ -1196,6 +1190,11 @@ void UI_DisplayMenu(void)
             #endif
             break;
 
+#ifdef ENABLE_OLAFI
+        case MENU_OLAFI_APPS ... MENU_OLAFI_SAT:
+            strcpy(String, LCD_STR("Open", "打开"));
+            break;
+#endif
         case MENU_STEP: {
             uint16_t step = gStepFrequencyTable[FREQUENCY_GetStepIdxFromSortedIdx(gSubMenuSelection)];
             sprintf(String, "%d.%02ukHz", step / 100, step % 100);
@@ -1208,6 +1207,12 @@ void UI_DisplayMenu(void)
 #endif
         {
 #ifdef ENABLE_K10   /* USER / LOW / MID / HIGH, no watts table */
+#ifdef ENABLE_OLAFI
+            if (gSubMenuSelection == (m == MENU_TXP ? 3 : 2)) {
+                strcpy(String, LCD_STR("HIGH 10W", "高 10W"));
+                break;
+            }
+#endif
             if (m == MENU_SET_PWR) MENU_SET_CHOICES(gSubMenu_SET_PWR);
             else                   MENU_SET_CHOICES(gSubMenu_TXP);
             goto copy_menu_choice;

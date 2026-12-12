@@ -1,10 +1,33 @@
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {readFileSync,writeFileSync} from 'node:fs';
 import {attachAssets, bootPicture, crc32, encodeText, makeContacts, makePass, readLosehuPass, view, writeLCD, writeStartup} from '../web/olafi.js';
+
+import {makeCatalogue} from '../web/tle.js';
+
+// Fixed-width elements based on the upstream near-Earth SGP4 test cases.
+function line(s) {
+  assert.equal(s.length,68);
+  return s+[...s].reduce((n,c)=>n+(c==='-'?1:Number(c)||0),0)%10;
+}
+const row1='1 06251U 62025E   26345.00000000  .00008885  00000-0  12808-3 0  398';
+const row2='2 06251  58.0579  54.0425 0030035 139.1568 221.1854 15.56387291  677';
+const elements = (id) => [row1,row2].map(s=>line(s.replace('06251',id))).join('\n');
+const cat = makeCatalogue('0 SAMPLE A\n'+elements('06251')+'\nSAMPLE B\n'+elements('22312'), {lat:0,lon:0,height:0});
+assert.equal(cat.length,140);
+assert.equal(view(cat).getUint32(4,true),2);
+assert.equal(view(cat).getUint32(40,true),Date.UTC(2026,0,345)/1000);
+assert.ok(Math.abs(view(cat).getFloat32(44,true)-.00012808)<1e-9);
+assert.throws(()=>makeCatalogue(elements('06251').replace('139.1568','139.1567')),/校验/);
+assert.throws(()=>makeCatalogue(elements('06251')+'\n'+elements('06251')),/重复/);
+assert.throws(()=>makeCatalogue(elements('06251'),{lat:'0'}),/经纬度/);
+assert.equal(makeCatalogue(elements('06251')).length,80);
+assert.equal(makeCatalogue(Array.from({length:40},(_,i)=>elements(String(i).padStart(5,'0'))).join('\n')).length,2420);
+assert.throws(()=>makeCatalogue(Array.from({length:41},(_,i)=>elements(String(i).padStart(5,'0'))).join('\n')),/40/);
+if (process.argv[4]) writeFileSync(process.argv[4],cat);
 
 const data = Uint8Array.from(readFileSync(process.argv[2]));
 const base = 0x102000;
-const memory = new Uint8Array(0x20000).fill(255);
+const memory = new Uint8Array(33 * 4096).fill(255);
 let writes = 0;
 const radio = {
   async readPhysical(address, size) { return memory.slice(address - base, address - base + size); },
@@ -21,6 +44,13 @@ const radio = {
   },
 };
 const progress = () => {};
+// Upgrading a recognised v0.1 header must also preflight the added sector.
+memory.set(data.subarray(0,16));
+view(memory).setUint32(8,true,32*4096-16);
+memory[32*4096+32]=0;
+await assert.rejects(writeLCD(radio,data, progress), /扩展资源区/);
+assert.equal(writes,0);
+memory.fill(255);
 memory[0x8000] = 3;
 await assert.rejects(writeLCD(radio, data, progress), /其他固件/);
 assert.equal(writes, 0);

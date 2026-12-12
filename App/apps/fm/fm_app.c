@@ -112,7 +112,7 @@ static void freqBig(uint16_t f)
     if(f<1000u)*o++=' ';                         /* MHz below 100 */
     o=putu(o,f);                                 /* every digit of f (0.1 MHz), */
     o[0]=o[-1]; o[-1]='.'; o[1]='\0';            /* then the point before the last */
-    A->display_freq(s,36,LCD_TEXT(1,2),true);
+    A->display_freq(s,32,4,true);
 }
 /* append a zero-padded 2-digit number (1..99), return the end pointer */
 static char *num2(char *o, uint8_t n){ if(n<10)*o++='0'; return putu(o,n); }
@@ -127,38 +127,12 @@ static void draw(void)
     A->status_clear();
     A->draw_battery();
     if(g.fArm) A->asset_read(BMP_F,A->status_line+70,BMP_F_LEN);   /* F armed indicator */
-    put_t(b,T_FM);
-#ifdef ENABLE_K10_ZH
-    if (!LCD_IS_ENGLISH) {
-    A->print_normal(b,2,0,0); /* title occupies the first 12 pixels */
-    } else
-#endif
-    {
-    A->print_string(b,2,0,0,8);
-    }
-    put_t(b,BAND_NAME+g.st.band*BAND_NAME_STRIDE);
-#ifdef ENABLE_K10_ZH
-    if (!LCD_IS_ENGLISH) {
-    A->print_normal(b,1,0,6);
-    uint8_t saved = 0;
-    for (uint8_t i = 0; i < CHMAX; ++i)
-        if (g.ch[i] != 0xffffu) ++saved;
-    char *end = putu(b, saved);
-    *end++ = '/';
-    *putu(end, CHMAX) = 0;
-    A->print_tiny("MEM",2,1,true,true);
-    A->print_tiny(b,19,1,true,true);
-    } else
-#endif
-    {
-    A->print_normal(b,1,0,6);
-    }
-
-    /* ---- status (line 3) ---- */
+    /* losehu UI_DisplayFM: title on page 0, state on 2, value on 4. */
+    A->print_normal("FM",0,127,0);
     if(g.askSave)        put_t(b,T_SAVE);
     else if(g.askDelete) put_t(b,T_DEL);
     else if(g.scanState) {
-        if(g.autoScan) numParen(put_t(b,T_ASCAN),g.chPos,false);   /* count like UI_DisplayFM */
+        if(g.autoScan) numParen(put_t(b,T_ASCAN),g.chPos+1,false);   /* count like UI_DisplayFM */
         else put_t(b,T_MSCAN);
     }
     else if(g.st.is_mr)  numParen(put_t(b,T_MR_CH),(uint8_t)(g.st.sel_ch+1),true);
@@ -166,7 +140,7 @@ static void draw(void)
         put_t(b,T_VFO);
         for(uint8_t i=0;i<CHMAX;i++) if(g.ch[i]==g.st.freq_playing){ numParen(put_t(b,T_VFO_CH),(uint8_t)(i+1),true); break; }
     }
-    A->print_string(b,0,127,LCD_TEXT(3,4),10);
+    A->print_normal(b,0,127,2);
 
     /* ---- line 1: input in progress / channel prompt / frequency ---- */
     if(g.inIdx>0){
@@ -175,17 +149,17 @@ static void draw(void)
             *o++=(char)('0'+g.inBox[0]);
             *o++=(g.inIdx>1)?(char)('0'+g.inBox[1]):'-';
             *o='\0';
-            A->print_string(b,0,127,LCD_TEXT(1,2),10);
+            A->print_normal(b,0,127,4);
         } else {                                        /* VFO frequency: "ddd.d" */
             for(uint8_t k=0;k<4u;k++)
                 b[k+(k==3u)]=(k<g.inIdx)?(char)('0'+g.inBox[k]):'-';
             b[3]='.';
             b[5]='\0';
-            A->display_freq(b,36,LCD_TEXT(1,2),false);
+            A->display_freq(b,32,4,false);
         }
     } else if(g.askSave||g.askDelete){                  /* the save slot / the channel to delete */
         o=put_t(b,T_CH); o=num2(o,(uint8_t)((g.askSave?g.savePos:g.st.sel_ch)+1)); *o='\0';
-        A->print_string(b,0,127,LCD_TEXT(1,2),10);
+        A->print_normal(b,0,127,4);
     } else {
         freqBig(g.st.freq_playing);
     }
@@ -330,7 +304,8 @@ static void onShort(uint8_t key)
         case APP_KEY_STAR: startManual(+1); break;
         case APP_KEY_MENU: menu(); break;
         case APP_KEY_EXIT:
-            if(g.inIdx) g.inIdx--;
+            if(g.scanState) stopScan();
+            else if(g.inIdx) g.inIdx--;
             else if(g.askSave||g.askDelete) g.askSave=g.askDelete=false;
             else g.running=false;
             break;

@@ -13,7 +13,11 @@ void ZH_RefreshLanguage(void);
 #endif
 #define LCD_STR(english, chinese) (LCD_IS_ENGLISH ? (english) : (chinese))
 #include "k10_label_keys.h"
+#ifdef ENABLE_OLAFI
+#define LCD_LABEL(id, english, chinese) english
+#else
 #define LCD_LABEL(id, english, chinese) K10_KEY_##id
+#endif
 #else
 #define LCD_IS_ENGLISH 1
 #define LCD_TEXT(english, chinese) english

@@ -99,6 +99,9 @@ static void olafi_draw_main(void)
         GUI_DisplaySmallest(gDTMF_InputBox, 2, 25, false, true);
     } else if (gSetting_live_DTMF_decoder && gDTMF_RX_live[0]) {
         GUI_DisplaySmallest(gDTMF_RX_live, 2, 25, false, true);
+    } else if (gOlafiMailbox.unread) {
+        sprintf(text, "SMS %u", gOlafiMailbox.unread);
+        GUI_DisplaySmallest(text, 2, 25, false, true);
     } else if (gOlafiMdcTime && SCHEDULER_GetTick10ms() - gOlafiMdcTime < 500u) {
         sprintf(text, "MDC %04X", gOlafiMdcHeard);
         GUI_DisplaySmallest(text, 2, 25, false, true);

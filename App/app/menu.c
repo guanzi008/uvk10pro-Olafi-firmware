@@ -35,7 +35,9 @@
 #include "app/k10_aprs.h"
 #include "app/k10_cps.h"
 #endif
-#ifdef ENABLE_K10
+#ifdef ENABLE_OLAFI
+#include "apps/app_menu.h"
+#include "apps/app_overlay.h"
 #endif
 #include "app/scanner.h"
 #include "audio.h"
@@ -2084,6 +2086,15 @@ static void MENU_Key_MENU(const bool bKeyPressed, const bool bKeyHeld)
     {
         const int m = UI_MENU_GetCurrentMenuId();
 #ifdef ENABLE_K10
+#ifdef ENABLE_OLAFI
+        if (m >= MENU_OLAFI_APPS && m <= MENU_OLAFI_SAT) {
+            static const uint16_t shortcuts[] = {APP_SHORTCUT_SMS, APP_SHORTCUT_MDC, APP_SHORTCUT_SAT_TLE};
+            if (m == MENU_OLAFI_APPS || APP_LaunchOverlayShortcut(shortcuts[m - MENU_OLAFI_SMS]) != APP_OK)
+                APP_MenuOpen(0xffu);
+            gRequestDisplayScreen = DISPLAY_MAIN;
+            return;
+        }
+#endif
         if (m == MENU_K10_POSITION || m == MENU_K10_APRS) {
             if (m == MENU_K10_POSITION) K10_GPS_Page();
             else K10_APRS_Page();

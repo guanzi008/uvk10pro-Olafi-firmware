@@ -129,12 +129,13 @@ if(ENABLE_OLAFI)
     if(NOT ENABLE_K10 OR NOT ENABLE_K10_ZH OR NOT ENABLE_FEAT_F4HWN_OVERLAY_APPS)
         message(FATAL_ERROR "Olafi requires the bilingual K10 board and app loader")
     endif()
+    target_link_options(${EXE_NAME} PRIVATE -Wl,--sort-section=alignment)
     set(lcd_header "${CMAKE_CURRENT_BINARY_DIR}/olafi_lcd.h")
     set(lcd_pack "${CMAKE_CURRENT_BINARY_DIR}/OlafiLCD.bin")
     add_custom_command(OUTPUT "${lcd_header}" "${lcd_pack}"
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/pack_olafi_lcd.py"
                 "${lcd_pack}" --header "${lcd_header}"
-        DEPENDS tools/pack_olafi_lcd.py App/ui/fonts/losehu/gb2312.dat App/ui/fonts/losehu/pinyin.txt
+        DEPENDS tools/pack_olafi_lcd.py App/ui/menu.c App/ui/menu_list.def App/ui/olafi_menu.inc App/ui/helper.c App/apps/olafi_sat/sgp4.ops App/ui/fonts/losehu/gb2312.dat App/ui/fonts/losehu/pinyin.txt
         VERBATIM)
     target_sources(${EXE_NAME} PRIVATE "${lcd_header}")
     target_include_directories(${EXE_NAME} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")

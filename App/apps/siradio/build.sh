@@ -5,7 +5,7 @@ set -euo pipefail
 
 APP="$(basename "$PWD")"
 APP_NAME="SW Radio"
-APP_VER="1.4"
+APP_VER="2.0"
 APP_API_MIN=3
 APP_VMA=${APP_VMA:-0x20000280}
 OUT="${APP_NAME// /}"
@@ -19,7 +19,7 @@ if [[ ${APP_LANG:-} == zh_CN ]]; then
     APP_EXTRA_CFLAGS="${APP_EXTRA_CFLAGS:-} -DENABLE_K10_ZH -fexec-charset=GB2312"
     lang_cap=(--require k10-zh --require ui-language)
 fi
-CFLAGS="-mcpu=cortex-m0plus ${APP_EXTRA_CFLAGS:-} -mthumb -Os -std=gnu11 -ffreestanding -fno-builtin -fno-common \
+CFLAGS="-mcpu=cortex-m0plus ${APP_EXTRA_CFLAGS:-} -mthumb -Oz -std=gnu11 -ffreestanding -fno-builtin -fno-common \
   -fomit-frame-pointer -ffunction-sections -fdata-sections -Wall -Wextra"
 LDFLAGS="-nostdlib -nostartfiles -T app.ld -Wl,--defsym,APP_VMA=${APP_VMA} \
   -Wl,--gc-sections -Wl,-Map=${APP}.map -Wl,--build-id=none -Wl,--no-warn-rwx-segments"
@@ -29,11 +29,12 @@ rm -f ./*.app ./*.elf ./*.bin
 step() { printf '\r  🔨 %-13s [%d/3] %-8s' "$APP_NAME" "$1" "$2"; }
 trap 'printf "\r  ❌ %-13s build failed            \n" "$APP_NAME"' ERR
 
+python3 pack_losehu.py
 step 1 compile ; "$CC" $CFLAGS $LDFLAGS "${APP}_app.c" -lgcc -o "${APP}.elf"
 step 2 objcopy ; "$OBJCOPY" -O binary "${APP}.elf" "${APP}.bin"
 step 3 pack    ; python3 ../pack_app.py "${APP}.bin" "${OUT}.app" \
                    ${lang_cap[@]+"${lang_cap[@]}"} --name "$APP_NAME" --ver "$APP_VER" --api-min "$APP_API_MIN" --vma "${APP_VMA}" \
-                   --shortcut receiver --screensaver >/dev/null
+                   --assets station_assets.bin --shortcut receiver --screensaver >/dev/null
 trap - ERR
 
 BYTES=$(wc -c < "${APP}.bin")

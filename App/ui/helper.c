@@ -25,7 +25,7 @@
 #include "font.h"
 #include "ui/language.h"
 #ifdef ENABLE_OLAFI
-#include "ui/fonts/losehu/ascii.inc"
+extern const uint8_t gOlafiAscii[94][6], gOlafiTiny[96][3];
 #endif
 #include "fw_assets.h"
 #include "ui/helper.h"
@@ -416,6 +416,8 @@ static void sort(int16_t *a, int16_t *b)
 
         c -= 0x20;
 #ifdef ENABLE_OLAFI
+        if (x > LCD_WIDTH-3 || y >= (statusbar ? 8 : 56)) break;
+        if (c >= 96) c = '?' - ' ';
         memcpy(glyph, gOlafiTiny[c], sizeof(glyph));
 #else
         FW_ASSETS_Read(gFont3x5[c], glyph, sizeof(glyph));
@@ -423,6 +425,9 @@ static void sort(int16_t *a, int16_t *b)
         for (int i = 0; i < 3; ++i) {
           pixels = glyph[i];
           for (int j = 0; j < 6; ++j) {
+#ifdef ENABLE_OLAFI
+            if (y+j >= (statusbar ? 8 : 56)) break;
+#endif
             if (pixels & 1) {
               if (statusbar)
                 PutPixelStatus(x + i, y + j, fill);

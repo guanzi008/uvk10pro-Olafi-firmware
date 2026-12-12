@@ -106,3 +106,7 @@ The K10 bilingual build uses a subset of the WenQuanYi Bitmap Song 9pt
 font from claychow/Dondji. See App/ui/fonts/k10-zh/NOTICE.txt.
 The resident APRS modem incorporates work from guanzi008/uv-k10pro-firmware.
 See App/app/k10_aprs.LICENSE for the MIT license and copyright notice.
+
+Olafi additions
+---------------
+K10 radio UI, spectrum, FM, Si4732, SMS and MDC1200 adapted from losehu/uv-k5-firmware-custom. The TLE application incorporates its doppler branch near-Earth SGP4 source and azimuth plot. See App/ui/fonts/losehu/NOTICE, App/apps/olafi_sat/UPSTREAM and App/apps/siradio/UPSTREAM for provenance.

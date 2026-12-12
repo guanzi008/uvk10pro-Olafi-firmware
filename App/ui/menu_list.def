@@ -22,6 +22,12 @@
  */
 
 //          text,          menu ID
+#ifdef ENABLE_OLAFI
+    MENU_ITEM("Apps", MENU_OLAFI_APPS)
+    MENU_ITEM("SMS", MENU_OLAFI_SMS)
+    MENU_ITEM("MDC", MENU_OLAFI_MDC)
+    MENU_ITEM("Sat", MENU_OLAFI_SAT)
+#endif
     MENU_ITEM(LCD_LABEL(L_STEP, "Step", "步进"),        MENU_STEP          )
     MENU_ITEM(LCD_LABEL(L_POWER, "Power", "功率"),       MENU_TXP           ) // was "TXP"
     MENU_ITEM(LCD_LABEL(L_RXDCS, "RxDCS", "收数码"),       MENU_R_DCS         ) // was "R_DCS"

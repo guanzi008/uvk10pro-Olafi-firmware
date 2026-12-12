@@ -183,6 +183,8 @@ void     BK4819_PrepareFSKReceive(void);
 void BK4819_PlayMdc(bool start);
 uint16_t BK4819_MdcRxSetup(uint16_t mask);
 void BK4819_MdcRxInterrupt(uint16_t flags);
+#include "apps/olafi_sms/history.h"
+extern sms_history_t gOlafiMailbox;
 extern uint16_t gOlafiMdcHeard;
 extern uint32_t gOlafiMdcTime;
 #endif

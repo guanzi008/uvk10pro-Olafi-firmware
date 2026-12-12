@@ -3,7 +3,7 @@
 #pragma once
 
 #define OLAFI_RES_BASE 0x102000u
-#define OLAFI_RES_END  0x122000u
+#define OLAFI_RES_END  0x123000u
 #define OLAFI_RES_MAGIC 0x31464c4fu /* OLF1 */
 #define OLAFI_RES_READY 0x31594452u /* RDY1 */
 #define OLAFI_RES_HEADER_SIZE 16u

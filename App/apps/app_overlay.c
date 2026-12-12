@@ -154,7 +154,16 @@ enum {
 /* Keep the small zero-initialized state together so callbacks can address it
  * from one base. The nonzero RNG seed stays separate to keep this in .bss. */
 #ifdef ENABLE_OLAFI
-#define APP_SHORTCUT_COUNT 9u
+#include "olafi_lcd.h"
+#include "apps/olafi_sat/orbit_math.h"
+#include "ui/olafi_resources.h"
+static bool app_orbit_read(uint16_t offset, uint8_t *data, uint8_t length)
+{
+    if (!ZH_PinyinAvailable() || offset + length > ORB_BYTES) return false;
+    PY25Q16_ReadBufferPhysical(OLAFI_RES_BASE + OLAFI_RES_HEADER_SIZE + OLAFI_ORBIT_OFFSET + offset, data, length);
+    return true;
+}
+#define APP_SHORTCUT_COUNT 10u
 #else
 #define APP_SHORTCUT_COUNT 6u
 #endif   /* positions used by app_shortcut_index() */
@@ -237,6 +246,11 @@ static uint8_t app_get_key(void)
 #endif
     /* Every app polls keys: log a config cfg_save held back (see below). */
     app_journal_config();
+#ifdef ENABLE_OLAFI
+    static uint32_t gps_tick;
+    uint32_t tick=SCHEDULER_GetTick10ms();
+    if (gps_tick!=tick) { gps_tick=tick; K10_GPS_Service10ms(); }
+#endif
 #ifdef ENABLE_K10
     /* Top-row shortcuts belong to the main screen. A modal app receives
      * only keys in its published ABI. */
@@ -1395,6 +1409,7 @@ static int8_t app_shortcut_index(uint8_t shortcut)
     if (shortcut == APP_SHORTCUT_BEAM)     return SHORTCUT_POS(3);
     if (shortcut == APP_SHORTCUT_TONECALL) return SHORTCUT_POS(4);
 #ifdef ENABLE_OLAFI
+    if (shortcut == APP_SHORTCUT_SAT_TLE) return SHORTCUT_POS(9);
     if (shortcut == APP_SHORTCUT_SMS)       return SHORTCUT_POS(6);
     if (shortcut == APP_SHORTCUT_SATPASSES) return SHORTCUT_POS(7);
     if (shortcut == APP_SHORTCUT_MDC)       return SHORTCUT_POS(8);
@@ -1510,6 +1525,9 @@ static void app_sysinfo_collect(struct sysinfo_state *state, unsigned operation)
     case 3: refresh_temperature(state); break;
     }
 }
+#endif
+#ifdef ENABLE_OLAFI
+#include "apps/siradio/receiver.inc"
 #endif
 static const app_api_t app_api = {
     .abi_major        = APP_ABI_MAJOR,
@@ -1634,6 +1652,10 @@ static const app_api_t app_api = {
 #ifdef ENABLE_K10
     .fm_shortcut      = &fm_shortcut,
 #ifdef ENABLE_OLAFI
+    .si_control = app_si_control,
+    .sms_history = &gOlafiMailbox,
+    .orbit_read = app_orbit_read,
+    .orbit_op = orbit_operation,
     .utc_seconds = K10_Clock_Utc,
     .tx_frequency_allowed = app_tx_frequency_allowed,
 #endif

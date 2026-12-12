@@ -40,6 +40,7 @@
 
 #ifdef ENABLE_OLAFI
 #include "apps/olafi_mdc/mdc_codec.h"
+#include <string.h>
 #include "driver/py25q16.h"
 #include "ui/olafi_resources.h"
 #include "scheduler.h"
@@ -1902,61 +1903,79 @@ static void BK4819_PlayRogerNormal(BK4819_FilterBandwidth_t Bandwidth)
 
 
 #ifdef ENABLE_OLAFI
-static uint8_t mdcCount;
-static uint8_t mdcRx[MDC_DATA + 2u];
-static bool mdcActive;
+/* losehu messenger and MDC share the last four sync bytes (72 40 99 A7).
+ * Read each FIFO word once. Short MDC frames terminate before the SMS length. */
+static uint8_t packetSize, packet[SMS_PACKET + 2u];
+static bool fskActive, negativeSync;
+sms_history_t gOlafiMailbox;
 uint16_t gOlafiMdcHeard;
 uint32_t gOlafiMdcTime;
 
-static void mdc_restart(void)
+static void fsk_restart(void)
 {
     BK4819_WriteRegister(0x59, 0xc008u);
     BK4819_WriteRegister(0x59, 0x1008u);
-    mdcCount = 0;
+    packetSize = 0;
 }
 
 uint16_t BK4819_MdcRxSetup(uint16_t mask)
 {
-    const bool enabled = gEeprom.ROGER == ROGER_MODE_MDC && gRxVfo->Modulation == MODULATION_FM;
-    if (!enabled) {
-        if (mdcActive) {
+    if (gRxVfo->Modulation != MODULATION_FM) {
+        if (fskActive) {
             BK4819_WriteRegister(0x59, 0);
             BK4819_WriteRegister(0x58, 0);
             BK4819_WriteRegister(0x70, 0);
         }
-        mdcActive = false;
+        fskActive = false;
         return mask;
     }
-    mdcActive = true;
-    static const uint16_t sequence[] = {0x3f03u, 0, 0xfb72u, 0x4099u, 0xa730u, 0x0f00u, 0x0201u};
+    fskActive = true;
+    static const uint16_t sequence[] = {0x3f03u, 0, 0x7240u, 0x99a7u, 0x5625u, 0x3600u, 0x0201u};
     for (uint8_t i = 0; i < ARRAY_SIZE(sequence); ++i)
         if (i != 1) BK4819_WriteRegister(0x58u + i, sequence[i]);
     BK4819_WriteRegister(0x70, 0xe0u);
     BK4819_WriteRegister(0x72, 0x3065u);
-    mdc_restart();
+    fsk_restart();
     return mask | BK4819_REG_3F_FSK_RX_SYNC | BK4819_REG_3F_FSK_FIFO_ALMOST_FULL | BK4819_REG_3F_FSK_RX_FINISHED;
 }
 
 void BK4819_MdcRxInterrupt(uint16_t flags)
 {
-    if (!mdcActive) return;
-    if (flags & BK4819_REG_02_FSK_RX_SYNC) mdcCount = 0;
+    if (!fskActive) return;
+    if (flags & BK4819_REG_02_FSK_RX_SYNC) {
+        packetSize = 0;
+        negativeSync = (BK4819_ReadRegister(0x0b) & 0x80u) != 0;
+    }
     const bool done = (flags & BK4819_REG_02_FSK_RX_FINISHED) != 0;
-    unsigned words = done ? sizeof(mdcRx) / 2u : (flags & BK4819_REG_02_FSK_FIFO_ALMOST_FULL) != 0;
-    while (words-- && mdcCount < sizeof(mdcRx)) {
-        const uint16_t word = BK4819_ReadRegister(0x5f);
-        mdcRx[mdcCount++] = (uint8_t)word;
-        mdcRx[mdcCount++] = (uint8_t)(word >> 8);
-    }
-    if (done || mdcCount == sizeof(mdcRx)) {
-        uint8_t op, arg;
-        uint16_t id;
-        if (mdcCount >= MDC_DATA + 1u && mdc_decode(mdcRx, &op, &arg, &id)) {
-            gOlafiMdcHeard = id;
-            gOlafiMdcTime = SCHEDULER_GetTick10ms();
+    unsigned words = done ? sizeof(packet) / 2u : (flags & BK4819_REG_02_FSK_FIFO_ALMOST_FULL) != 0;
+    while (words-- && packetSize < sizeof(packet)) {
+        uint16_t word = BK4819_ReadRegister(0x5f);
+        if (negativeSync) word ^= 0xffffu;
+        packet[packetSize++] = (uint8_t)word;
+        packet[packetSize++] = (uint8_t)(word >> 8);
+        if (packetSize == MDC_DATA && (packet[0] != 'M' || packet[1] != 'S') && gEeprom.ROGER == ROGER_MODE_MDC) {
+            uint8_t wire[MDC_DATA + 1], op, arg;
+            uint16_t id;
+            wire[0] = 0xa7;
+            memcpy(wire + 1, packet, MDC_DATA);
+            if (mdc_decode(wire, &op, &arg, &id)) {
+                gOlafiMdcHeard = id;
+                gOlafiMdcTime = SCHEDULER_GetTick10ms();
+                gUpdateDisplay = true;
+                fsk_restart();
+                return;
+            }
         }
-        mdc_restart();
+        if (packetSize == SMS_PACKET) {
+            char message[SMS_TEXT + 1];
+            if (sms_decode(packet, packetSize, message)) {
+                if (sms_is_ack(message)) sms_delivered(&gOlafiMailbox);
+                else sms_add(&gOlafiMailbox, '<', message);
+                gUpdateDisplay = true;
+            }
+        }
     }
+    if (done) fsk_restart();
 }
 
 void BK4819_PlayMdc(bool start)

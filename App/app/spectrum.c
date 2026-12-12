@@ -71,8 +71,10 @@ State currentState = SPECTRUM, previousState = SPECTRUM;
 PeakInfo peak;
 ScanInfo scanInfo;
 static KeyboardState kbd = {KEY_INVALID, KEY_INVALID, 0};
+#ifndef ENABLE_OLAFI
 static bool menuKeyPendingShort = false;
 static bool menuKeyLongHandled = false;
+#endif
 
 #ifdef ENABLE_SCAN_RANGES
 static uint16_t blacklistFreqs[15];
@@ -154,7 +156,9 @@ static const uint8_t autoTriggerMarginRssi[AUTO_SENS_N_ELEM] = {
     16, // normal:  +8 dB (legacy behavior)
     10, // strong:  +5 dB
 };
+#ifndef ENABLE_OLAFI
 static const char *autoSensitivityLabel[AUTO_SENS_N_ELEM] = {"WEAK", "NORM", "STRG"};
+#endif
 static AutoSensitivityProfile autoSensitivity = AUTO_SENS_NORMAL;
 
 // Hysteresis and debounce for listen state.
@@ -187,11 +191,13 @@ const RegisterSpec registerSpecs[] = {
     {"LNAs", BK4819_REG_13, 8, 0b11, 1},
     {"LNA", BK4819_REG_13, 5, 0b111, 1},
     {"PGA", BK4819_REG_13, 0, 0b111, 1},
-    //{"BPF", BK4819_REG_3D, 0, 0xFFFF, 0x2aaa},
+#ifdef ENABLE_OLAFI
+    {"IF", BK4819_REG_3D, 0, 0xffff, 0x2aaa},
+#endif
     // {"MIX", 0x13, 3, 0b11, 1}, // TODO: hidden
 };
 
-#ifdef ENABLE_FEAT_F4HWN_SPECTRUM
+#if defined(ENABLE_FEAT_F4HWN_SPECTRUM) && !defined(ENABLE_OLAFI)
 const int8_t LNAsOptions[] = {-19, -16, -11, 0};
 const int8_t LNAOptions[] = {-24, -19, -14, -9, -6, -4, -2, 0};
 const int8_t VGAOptions[] = {-33, -27, -21, -15, -9, -6, -3, 0};
@@ -232,7 +238,11 @@ static void LoadSettings()
         settings.listenBw = BK4819_FILTER_BW_WIDE;
 
     // Data[1]: manualSetFlag (0), autoSensitivity (2:1)
+#ifdef ENABLE_OLAFI
+    manualSetFlag = Data[1] != 0xff && (Data[1] & 1);
+#else
     manualSetFlag = Data[1] & 0x01;
+#endif
     autoSensitivity = (Data[1] >> 1) & 0x03;
     if (autoSensitivity >= AUTO_SENS_N_ELEM)
         autoSensitivity = AUTO_SENS_NORMAL;
@@ -244,7 +254,10 @@ static void LoadSettings()
     // Data[3]: rssiTriggerLevel as uint8_t (0xFF = auto)
     settings.rssiTriggerLevel = (Data[3] == 0xFF) ? RSSI_MAX_VALUE : Data[3];
 
-    // Data[4] ~ Data[7] are free (for the moment...)
+#ifdef ENABLE_OLAFI
+    if (Data[4] == 0xa5 && Data[5] <= 140)
+        settings.dbMax = (int)Data[5]-130;
+#endif
 }
 
 static void SaveSettings()
@@ -260,6 +273,10 @@ static void SaveSettings()
 
     // Data[2]: dbMax encoded as (dbMax + 130) / 5
     Data[2] = (uint8_t)((settings.dbMax + 130) / 5);
+#ifdef ENABLE_OLAFI
+    Data[4] = 0xa5;
+    Data[5] = (uint8_t)(settings.dbMax+130);
+#endif
 
     // Data[3]: rssiTriggerLevel as uint8_t (0xFF = auto)
     Data[3] = (settings.rssiTriggerLevel == RSSI_MAX_VALUE) ? 0xFF : (uint8_t)settings.rssiTriggerLevel;
@@ -299,10 +316,14 @@ static uint16_t GetRegMenuValue(uint8_t st)
 
 void LockAGC()
 {
-    //RADIO_SetupAGC(settings.modulationType == MODULATION_AM, lockAGC);
+#ifdef ENABLE_OLAFI
+    RADIO_SetupAGC(settings.modulationType == MODULATION_AM, lockAGC);
+    lockAGC = true;
+#else
     RADIO_SetupAGC(false, lockAGC);
     //lockAGC = true;
     lockAGC = false;
+#endif
 }
 
 static void SetRegMenuValue(uint8_t st, bool add)
@@ -646,8 +667,12 @@ static void ToggleRX(bool on)
     #endif
     isListening = on;
 
-    //RADIO_SetupAGC(settings.modulationType == MODULATION_AM, lockAGC);
+#ifdef ENABLE_OLAFI
+    RADIO_SetupAGC(settings.modulationType == MODULATION_AM, lockAGC);
+
+#else
     RADIO_SetupAGC(false, lockAGC);
+#endif
 
     BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, on);
 
@@ -917,7 +942,10 @@ static void RequestAutoTriggerRecalibration()
 static void RearmRuntimeState()
 {
     settings.dbMin = -128;
-    settings.dbMax = -97;
+#ifdef ENABLE_OLAFI
+    if (!manualSetFlag)
+#endif
+        settings.dbMax = -97;
     memset(rssiHistory, 0, sizeof(rssiHistory));
     memset(peakHoldY,   PEAK_HOLD_INIT, sizeof(peakHoldY));
     memset(peakHoldAge, 0,              sizeof(peakHoldAge));
@@ -932,6 +960,7 @@ static void RearmRuntimeState()
 
 // Reset spectrum runtime/config to defaults while keeping current frequency
 // context (center/range). Persist only fields that are normally saved.
+#ifndef ENABLE_OLAFI
 static void ResetSpectrumToDefaults()
 {
     manualSetFlag = false;
@@ -964,6 +993,7 @@ static void ResetSpectrumToDefaults()
     SaveSettings();
 #endif
 }
+#endif
 
 // Update things by keypress
 
@@ -985,14 +1015,19 @@ static void ClampRssiTriggerLevel()
 
 static void UpdateDbMax(bool inc)
 {
+#ifdef ENABLE_OLAFI
+    settings.dbMax = clamp(settings.dbMax + (inc ? 1 : -1), settings.dbMin + 12, 10);
+#else
     settings.dbMax = clamp(settings.dbMax + (inc ? 5 : -5),
                            settings.dbMin + 10, 10);
+#endif
     ClampRssiTriggerLevel();
     manualDbMaxTimer = MANUAL_DBMAX_SWEEPS;
     redrawScreen = true;
     redrawStatus = true;
 }
 
+#ifndef ENABLE_OLAFI
 static void UpdateAutoSensitivity(bool inc)
 {
     if (inc)
@@ -1012,6 +1047,7 @@ static void UpdateAutoSensitivity(bool inc)
     redrawStatus = true;
 }
 
+#endif
 static void UpdateRssiTriggerLevel(bool inc)
 {
     if (inc)
@@ -1563,6 +1599,9 @@ static void BuildCurrentSpectrumTopY(uint8_t *topY)
 
 static void DrawStatus()
 {
+#ifdef ENABLE_OLAFI
+    sprintf(String, "%d/%d", settings.dbMin, settings.dbMax);
+#else
     if (manualSetFlag)
     {
         char curStr[6];
@@ -1587,6 +1626,7 @@ static void DrawStatus()
                 scanForward ? '>' : '<');
     }
     
+#endif
     GUI_DisplaySmallest(String, 0, 1, true, true);
 
     BOARD_ADC_GetBatteryInfo(&gBatteryVoltages[gBatteryCheckCounter++ % 4],
@@ -1617,7 +1657,7 @@ static void DrawStatus()
     }
 }
 
-#ifdef ENABLE_FEAT_F4HWN_SPECTRUM
+#if defined(ENABLE_FEAT_F4HWN_SPECTRUM) && !defined(ENABLE_OLAFI)
 static void ShowChannelName(uint32_t f)
 {
     static uint32_t channelF = 0;
@@ -1666,14 +1706,22 @@ static void DrawF(uint32_t f)
     FormatFrequency(f, String);
     // Align frequency with channel name in status bar (both at x=43).
     // Left-aligned (End == Start = 43) so it does not collide with BW at x=108.
+#ifdef ENABLE_OLAFI
+    UI_PrintStringSmallNormal(String, 8, 127, 0);
+#else
     UI_PrintStringSmallNormal(String, 43, 43, 0);
+#endif
 
     sprintf(String, "%3s", gModulationStr[settings.modulationType]);
     GUI_DisplaySmallest(String, 116, 1, false, true);
+#ifdef ENABLE_OLAFI
+    sprintf(String, "%s", bwOptions[settings.listenBw]);
+#else
     sprintf(String, "%4sk", bwOptions[settings.listenBw]);
+#endif
     GUI_DisplaySmallest(String, 108, 7, false, true);
 
-#ifdef ENABLE_FEAT_F4HWN_SPECTRUM
+#if defined(ENABLE_FEAT_F4HWN_SPECTRUM) && !defined(ENABLE_OLAFI)
     ShowChannelName(f);
 #endif
 }
@@ -1818,7 +1866,11 @@ static void DrawArrow(uint8_t x)
 }
 
 static bool GetDirection(KEY_Code_t key) {
+#ifdef ENABLE_OLAFI
+    return key == KEY_UP;
+#else
     return (key == KEY_UP) ? gEeprom.SET_NAV : !gEeprom.SET_NAV;
+#endif
 }
 
 // Returns true if the key was handled (stop state-specific processing).
@@ -1829,10 +1881,15 @@ static bool OnKeyDownCommon(uint8_t key) {
     {
     case KEY_3:
     case KEY_9:
+#ifdef ENABLE_OLAFI
+        manualSetFlag = true;
+        UpdateDbMax(isTrue);
+#else
         if (manualSetFlag)
             UpdateDbMax(isTrue);
         else
             UpdateAutoSensitivity(isTrue);
+#endif
         return true;
     case KEY_STAR:
     case KEY_F:
@@ -1900,11 +1957,13 @@ static void OnKeyDown(uint8_t key) {
         TuneToPeak();
         break;
     case KEY_MENU:
+#ifndef ENABLE_OLAFI
         // Short press toggles manual/auto.
         manualSetFlag = !manualSetFlag;
         if (!manualSetFlag)
             settings.rssiTriggerLevel = RSSI_MAX_VALUE;
         redrawStatus = true;
+#endif
         break;
     case KEY_EXIT:
         if (menuState)
@@ -1962,6 +2021,9 @@ static void OnKeyDownFreqInput(KEY_Code_t key)
     }
 }
 
+#ifdef ENABLE_OLAFI
+__attribute__((noinline))
+#endif
 static void OnKeyDownStill(KEY_Code_t key) {
     switch (key)
     {
@@ -2030,8 +2092,63 @@ static void RenderSpectrum()
     DrawRssiTriggerLevel(topY);
 }
 
-static void RenderStill()
+#ifdef ENABLE_OLAFI
+__attribute__((noinline))
+#endif
+static void RenderStill(void)
 {
+#ifdef ENABLE_OLAFI
+    /* losehu app/spectrum.c, single-frequency meter and four gain cells. */
+    DrawF(fMeasure);
+    uint8_t METER_PAD_LEFT = 3;
+    uint8_t P_WIDTH = 120;
+    uint8_t S_LINE = 25;
+    uint8_t S_X = 4;
+    uint8_t DBM_X = 22;
+    memset(&gFrameBuffer[2][METER_PAD_LEFT], 0b01000000, P_WIDTH);
+    for (int i = 0; i <= P_WIDTH; i += 5) {
+        gFrameBuffer[2][i + METER_PAD_LEFT] = 0b01100000;
+    }
+    uint8_t x = Rssi2PX(scanInfo.rssi, 0, P_WIDTH);
+    for (int i = 0; i < x; i++) {
+        if (i % 5) {
+            gFrameBuffer[2][i + METER_PAD_LEFT] |= 0b00001110;
+        }
+    }
+    int dbm = Rssi2DBm(scanInfo.rssi);
+    uint8_t s = DBm2S(dbm);
+    bool fill = true;
+    sprintf(String, "S%u", s);
+    GUI_DisplaySmallest(String, S_X, S_LINE, false, true);
+    sprintf(String, "%4d/%4ddBm", dbm, Rssi2DBm(settings.rssiTriggerLevel));
+    GUI_DisplaySmallest(String, DBM_X, S_LINE, false, fill);
+    if (!monitorMode) {
+        uint8_t x = Rssi2PX(settings.rssiTriggerLevel, 0, P_WIDTH);
+        gFrameBuffer[2][METER_PAD_LEFT + x] = 0b11111111;
+    }
+    const uint8_t PAD_LEFT = 4;
+    const uint8_t CELL_WIDTH = 30;
+    uint8_t offset = PAD_LEFT;
+    uint8_t row = 4;
+    uint8_t DATA_LINE;
+    uint8_t SHOW_LINE=4;
+    for (int i = 0, idx = 1; idx <= 4; ++i, ++idx) {
+        offset = PAD_LEFT + i * CELL_WIDTH;
+        if (menuState == idx) {
+            for (int j = 0; j < CELL_WIDTH; ++j) {
+                gFrameBuffer[SHOW_LINE][j + offset] = 0xFF;
+                gFrameBuffer[SHOW_LINE + 1][j + offset] = 0xFF;
+            }
+        }
+        DATA_LINE = row * 8 + 2;
+        sprintf(String, "%s", registerSpecs[idx].name);
+        GUI_DisplaySmallest(String, offset + 2, DATA_LINE, false,
+                            menuState != idx);
+        sprintf(String, "%u", GetRegMenuValue(idx));
+        GUI_DisplaySmallest(String, offset + 2, DATA_LINE + 7, false,
+                            menuState != idx);
+    }
+#else
     DrawF(fMeasure);
 
     const uint8_t METER_PAD_LEFT = 3;
@@ -2122,6 +2239,7 @@ static void RenderStill()
         GUI_DisplaySmallest(String, offset + 2, (row + 1) * 8 + 1, false,
                             menuState != idx);
     }
+#endif
 }
 
 static void Render()
@@ -2162,6 +2280,7 @@ static bool HandleUserInput()
         kbd.counter = 0;
     }
 
+#ifndef ENABLE_OLAFI
     // Spectrum MENU key handling:
     // - short press => action on release
     // - long press  => one-shot at counter==16
@@ -2181,8 +2300,10 @@ static bool HandleUserInput()
         }
     }
 
+#endif
     if (kbd.counter == 3 || kbd.counter == 16)
     {
+#ifndef ENABLE_OLAFI
         if (currentState == SPECTRUM && kbd.current == KEY_MENU)
         {
             if (kbd.counter == 3)
@@ -2199,6 +2320,7 @@ static bool HandleUserInput()
             return true;
         }
 
+#endif
         if (currentState == FREQ_INPUT)
             OnKeyDownFreqInput(kbd.current);
 

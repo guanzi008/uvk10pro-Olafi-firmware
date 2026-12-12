@@ -1833,11 +1833,7 @@ void CheckKeys(void)
     }
     /* K10 left/right: left lowers values and frequency (KEY_DOWN), but in a
      * menu list left must go to the previous entry, i.e. KEY_UP (user M10) */
-    if (gScreenToDisplay == DISPLAY_MENU && !gIsInSubMenu
-#ifdef ENABLE_OLAFI
-        && gEeprom.SET_NAV
-#endif
-    ) {
+    if (gScreenToDisplay == DISPLAY_MENU && !gIsInSubMenu) {
         if (Key == KEY_UP)        Key = KEY_DOWN;
         else if (Key == KEY_DOWN) Key = KEY_UP;
     }

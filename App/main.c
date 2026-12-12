@@ -228,6 +228,9 @@ void Main(void)
 
     // build the current menu view (Etape 1: vue = All, identite)
     UI_MENU_BuildView();
+#ifdef ENABLE_OLAFI
+    if (BootMode == BOOT_MODE_F_LOCK) gMenuCursor = UI_MENU_GetViewPos(FIRST_HIDDEN_MENU_ITEM);
+#endif
 
     // wait for user to release all butts before moving on
     if (GPIO_IsPttPressed() ||

@@ -209,6 +209,8 @@ enum {
  * resumes on the last one logged. An app started by a hand-off reads the same
  * message again (handoff_read) after a resume. */
 
+struct olafi_mailbox;
+struct app_si_receiver;
 typedef struct app_api {
     /* Fixed four-byte prefix; services remain naturally pointer-aligned. */
     uint8_t   abi_major;            /* == APP_ABI_MAJOR                         */
@@ -547,10 +549,18 @@ typedef struct app_api {
     /* Olafi services. Probe api_size before reading, then check for NULL. */
     uint32_t (*utc_seconds)(void);
     bool (*tx_frequency_allowed)(uint32_t frequency_10hz);
+    struct olafi_mailbox *sms_history;
+    /* The solver can only read the equations shipped with this firmware. */
+    bool (*orbit_read)(uint16_t offset, uint8_t *data, uint8_t length);
+    float (*orbit_op)(uint8_t op, float a, float b);
+    void (*si_control)(unsigned op, struct app_si_receiver *state);
 #endif
 } app_api_t;
 #define APP_API_SIZE_K10 424u
 #define APP_API_SIZE_OLAFI 448u
+#define APP_API_SIZE_OLAFI_SMS 452u
+#define APP_API_SIZE_OLAFI_ORBIT 460u
+#define APP_API_SIZE_OLAFI_SI 464u
 
 /* Serial ports and serial_ctl state bits (API level 3). */
 enum { APP_SERIAL_USB = 0, APP_SERIAL_KPLUG = 1 };
@@ -576,7 +586,7 @@ _Static_assert(offsetof(app_api_t, handoff) == 356u &&
 #if defined(ENABLE_K10) || defined(APP_K10)
                offsetof(app_api_t, ui_english) == APP_API_SIZE_K10 && offsetof(app_api_t, fm_shortcut) == 436u &&
                offsetof(app_api_t, utc_seconds) == 440u &&
-               sizeof(app_api_t) == APP_API_SIZE_OLAFI,
+               offsetof(app_api_t, sms_history) == APP_API_SIZE_OLAFI && offsetof(app_api_t, orbit_read) == APP_API_SIZE_OLAFI_SMS && offsetof(app_api_t, si_control) == APP_API_SIZE_OLAFI_ORBIT && sizeof(app_api_t) == APP_API_SIZE_OLAFI_SI,
 #else
                sizeof(app_api_t) == 408u,
 #endif

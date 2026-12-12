@@ -1,11 +1,12 @@
 # Olafi · UV-K10 Pro
 
-Olafi 是面向泉盛 UV-K10 Pro GPS＋短波版的固件移植。使用 losehu 的常用操作与 LCD 资源，同时保留 K10 的 BLE、GPS、APRS、Si4732 和 F4 App 安装。
+Olafi 是面向泉盛 UV-K10 Pro GPS＋短波版的固件移植。v0.2.0-dev 支持 FM 待机收短信、机上多星 TLE 解算和方位图。主屏遵循 K10 面板丝印，菜单、频谱和收音界面移植 losehu 代码与资源。保留 BLE、GPS、APRS、Si4732、三侧键、校准高功率档及 F4 App 安装。长按 6 或在 MENU 选「应用列表」打开 App。
 
 - [Olafi Studio 刷机与下载](https://iittu.github.io/uvk10pro-Olafi-firmware/)
 - [试刷说明、快捷键和移植范围](docs/olafi.md)
 
----
+<details>
+<summary>TonTo 基线固件的历史说明与下载</summary>
 
 # 通透 TonTo v1.0.2 · Quansheng UV-K10 Pro
 
@@ -126,3 +127,5 @@ cmake --build --preset K10-ZH
 - APRS modem · [guanzi008/uv-k10pro-firmware](https://github.com/guanzi008/uv-k10pro-firmware) · [MIT license](App/app/k10_aprs.LICENSE)
 - 主固件采用 Apache-2.0，各组件保留各自许可。The main firmware is Apache-2.0 licensed. Bundled components retain their respective licenses. [LICENSE](LICENSE) · [NOTICE](NOTICE)
 - [板级架构与 Flash 地址图 / Board architecture and flash map](docs/architecture.md) · [操作流程 / Operations](docs/operations.md)
+
+</details>

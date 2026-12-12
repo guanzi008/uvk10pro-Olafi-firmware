@@ -121,14 +121,12 @@ def check(build, out):
     out.mkdir(parents=True, exist_ok=True)
     png(out / "olafi-screen.png", frame)
 
-    menu = layout(build, ["CAT_ALL", "MENU_LEVEL_ITEMS", "MENU_R_DCS", "MENU_STEP"])
-    screen.set_byte("gMenuCategory", menu[0])
-    screen.set_byte("gMenuLevel", menu[1])
+    menu = layout(build, ["MENU_R_DCS", "MENU_STEP"])
     screen.call("UI_MENU_BuildView")
+    screen.set_byte("gMenuCursor", 0)
+    assert screen.call("UI_MENU_GetCurrentMenuId") == menu[1]
     screen.set_byte("gMenuCursor", 1)
-    assert screen.call("UI_MENU_GetCurrentMenuId") == menu[3]
-    screen.set_byte("gMenuCursor", 2)
-    assert screen.call("UI_MENU_GetCurrentMenuId") == menu[2]
+    assert screen.call("UI_MENU_GetCurrentMenuId") == menu[0]
     screen.call("MENU_ShowCurrentSetting")
     screen.call("UI_DisplayMenu")
     frame = screen.frame()

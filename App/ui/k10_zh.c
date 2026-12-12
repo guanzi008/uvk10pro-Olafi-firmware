@@ -5,7 +5,7 @@
 #ifdef ENABLE_OLAFI
 #include "olafi_lcd.h"
 #include "ui/olafi_resources.h"
-#include "ui/fonts/losehu/ascii.inc"
+extern const uint8_t gOlafiAscii[94][6];
 #else
 #include "k10_font_resource.h"
 #endif
@@ -302,6 +302,47 @@ unsigned __attribute__((noipa)) ZH_PinyinCandidates(uint32_t keys, unsigned skip
 #endif
 }
 
+#ifdef ENABLE_OLAFI
+/* The English text lives in each fixed-width firmware table so a radio can
+ * boot before Studio has installed the matching Chinese resources. */
+void ZH_Label(char *dst, uint32_t size, const char *src, uint32_t width)
+{
+    if (!size) return;
+    size_t n = 0;
+    uint16_t hash = 5381;
+    while (n < width && src[n]) hash = (uint16_t)(hash * 33u + (uint8_t)src[n++]);
+    if (!gK10English) {
+        unsigned lo = 0, hi = OLAFI_LABEL_COUNT;
+        const uint32_t base = OLAFI_RES_BASE + OLAFI_RES_HEADER_SIZE + OLAFI_LABEL_OFFSET;
+        while (lo < hi) {
+            unsigned mid = (lo + hi) / 2;
+            uint16_t record[2];
+            PY25Q16_ReadBufferPhysical(base + mid*4u, record, sizeof(record));
+            if (hash < record[0]) hi = mid;
+            else if (hash > record[0]) lo = mid + 1;
+            else {
+                PY25Q16_ReadBufferPhysical(base + record[1], dst, size-1);
+                dst[size-1] = 0;
+                for (unsigned i=0; dst[i]; ++i) {
+                    if ((uint8_t)dst[i] >= 0x80) {
+                        if (!dst[i+1]) { dst[i]=0; break; }
+                        ++i;
+                    }
+                }
+                return;
+            }
+        }
+    }
+    if (n >= size) n=size-1;
+    memcpy(dst,src,n);
+    dst[n]=0;
+}
+void K10_ReadLabel(char *dst, const char *src, uint32_t size)
+{
+    ZH_Label(dst,size,src,size);
+}
+
+#else
 #include "ui/k10_labels.inc"
 
 void K10_ReadLabel(char *dst, const char *src, uint32_t size)
@@ -330,3 +371,5 @@ void K10_ReadLabel(char *dst, const char *src, uint32_t size)
     strncpy(dst, src, size - 1u);
     dst[size - 1u] = 0;
 }
+
+#endif

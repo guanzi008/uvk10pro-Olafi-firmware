@@ -1,34 +1,16 @@
 /* UV-K10 Pro adaptation of the losehu FFSK messenger.
  * SPDX-License-Identifier: Apache-2.0 */
 #include "../olafi_fsk.h"
-#include "sms_frame.h"
+#include "history.h"
 
-#define HISTORY 10u
 #define RX_BYTES 54u
 #define TAP_TIME 700u
-
-struct message {
-    char direction, text[SMS_TEXT + 1];
-};
 
 static bool send(const app_api_t *api, const char *text)
 {
     uint8_t frame[SMS_PACKET];
     sms_encode(frame, text);
     return olafi_fsk_tx(api, frame, sizeof(frame), true);
-}
-
-static void add(struct message *history, uint8_t *latest, uint8_t *count,
-                char direction, const char *text)
-{
-    *latest = (uint8_t)((*latest + 1u) % HISTORY);
-    if (*count < HISTORY) ++*count;
-    struct message *record = &history[*latest];
-    record->direction = direction;
-    for (unsigned i = 0; i <= SMS_TEXT; ++i) {
-        record->text[i] = text[i];
-        if (!text[i]) break;
-    }
 }
 
 static void lines(const app_api_t *api, const char *text)
@@ -48,16 +30,18 @@ __attribute__((section(".text.entry")))
 void app_main(const app_api_t *api)
 {
     if (!olafi_available(api)) return;
-    struct message history[HISTORY];
-    uint8_t latest = HISTORY - 1u, count = 0, selected = 0, rx_count = 0;
+    if (api->api_size < APP_API_SIZE_OLAFI_SMS || !api->sms_history) return;
+    sms_history_t *history = api->sms_history;
+    uint8_t selected = 0, rx_count = 0;
     uint8_t packet[RX_BYTES], last_key = APP_KEY_INVALID, tap_key = APP_KEY_INVALID;
     char draft[SMS_TEXT + 1] = {0};
-    uint8_t length = 0, tap = 0, mode = 0, page = 0;
+    uint8_t length = 0, tap = 0, mode = 0, page = history->unread ? 2 : 0;
+    history->unread = 0;
     const char *status = "";
     static const char *const keys[10] = {
         " 0", ".,?!/-1", "abc2", "def3", "ghi4", "jkl5", "mno6", "pqrs7", "tuv8", "wxyz9"
     };
-    bool dirty = true, ack_auto = false;
+    bool dirty = true, ack_auto = false, inverted = false;
     uint32_t last_tap = 0, rx_time = 0;
 
     api->audio_path(false);
@@ -68,11 +52,12 @@ void app_main(const app_api_t *api)
         if (irq & FSK_RX_SYNC) {
             rx_time = now;
             rx_count = 0;
+            inverted = (api->bk_read(0x0b) & 0x80u) != 0;
         }
         if (irq & (FSK_RX_FIFO | FSK_RX_DONE)) {
             unsigned words = irq & FSK_RX_DONE ? RX_BYTES / 2u : 1u;
             while (words-- && rx_count < RX_BYTES) {
-                const uint16_t word = api->bk_read(0x5f);
+                const uint16_t word = api->bk_read(0x5f) ^ (inverted ? 0xffffu : 0u);
                 packet[rx_count++] = (uint8_t)word;
                 packet[rx_count++] = (uint8_t)(word >> 8);
             }
@@ -82,16 +67,10 @@ void app_main(const app_api_t *api)
             char msg[SMS_TEXT + 1];
             if (sms_decode(packet, rx_count, msg)) {
                 if (sms_is_ack(msg)) {
-                    for (unsigned i = 0; i < count; ++i) {
-                        unsigned index = (latest + HISTORY - i) % HISTORY;
-                        if (history[index].direction == '>') {
-                            history[index].direction = '+';
-                            break;
-                        }
-                    }
+                    sms_delivered(history);
                     status = "Delivery confirmed";
                 } else {
-                    add(history, &latest, &count, '<', msg);
+                    sms_add(history, '<', msg);
                     selected = 0;
                     status = "New message";
                     if (ack_auto) send(api, sms_ack);
@@ -116,12 +95,12 @@ void app_main(const app_api_t *api)
                 if (key == APP_KEY_F) ack_auto = !ack_auto;
             } else if (page == 2u) {
                 const int8_t dir = api->nav_dir(key);
-                if (dir > 0 && selected + 1u < count) ++selected;
+                if (dir > 0 && selected + 1u < history->count) ++selected;
                 if (dir < 0 && selected) --selected;
                 if (key == APP_KEY_MENU) page = 1;
             } else if (key == APP_KEY_MENU || key == APP_KEY_PTT) {
                 if (length && send(api, draft)) {
-                    add(history, &latest, &count, '>', draft);
+                    sms_add(history, '>', draft);
                     length = 0;
                     draft[0] = 0;
                     status = "Message sent";
@@ -167,8 +146,9 @@ void app_main(const app_api_t *api)
                 lines(api, draft);
                 api->print_normal(mode == 0u ? "* abc" : mode == 1u ? "* ABC" : "* 123", 2, 0, 4);
                 api->print_normal("M send  F delete", 2, 0, 5);
-            } else if (page == 2u && count) {
-                const struct message *rec = &history[(latest + HISTORY - selected) % HISTORY];
+            } else if (page == 2u && history->count) {
+                history->unread = 0;
+                const sms_message_t *rec = &history->records[sms_index(history, selected)];
                 const char mark[] = {rec->direction, 0};
                 api->print_normal(mark, 113, 0, 0);
                 lines(api, rec->text);

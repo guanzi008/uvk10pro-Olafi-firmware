@@ -19,4 +19,4 @@ arm-none-eabi-gcc -mcpu=cortex-m0plus -mthumb -Oz -Wall -Wextra -Werror -std=c11
     "$source_name" ../olafi_runtime.c -lgcc -o "$output_name.elf"
 arm-none-eabi-objcopy -O binary "$output_name.elf" "$output_name.bin"
 python3 ../pack_app.py "$output_name.bin" "$output_name.app" \
-    --name "$app_name" --ver "0.1" --vma "$vma" --api-min 4 --exit-main "${options[@]}"
+    --name "$app_name" --ver "0.2" --vma "$vma" --api-min 4 --exit-main "${options[@]}"

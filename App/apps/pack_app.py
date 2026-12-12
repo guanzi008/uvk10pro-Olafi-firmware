@@ -53,6 +53,7 @@ SHORTCUTS = {
     "beam": cdefine("app_overlay.h", "APP_SHORTCUT_BEAM"),
     "tonecall": cdefine("app_overlay.h", "APP_SHORTCUT_TONECALL"),
     "sms": cdefine("app_overlay.h", "APP_SHORTCUT_SMS"),
+    "sattle": cdefine("app_overlay.h", "APP_SHORTCUT_SAT_TLE"),
     "satpasses": cdefine("app_overlay.h", "APP_SHORTCUT_SATPASSES"),
     "mdc": cdefine("app_overlay.h", "APP_SHORTCUT_MDC"),
 }

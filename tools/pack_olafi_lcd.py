@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Build the on-radio losehu GB2312 glyph and Pinyin resource pack."""
 import argparse
+import ast
+import re
 import struct
 import zlib
 from pathlib import Path
@@ -32,7 +34,34 @@ def lcd_glyphs(raw: bytes) -> bytes:
     return bytes(rendered)
 
 
-def pack() -> tuple[bytes, int, int]:
+def label_pack():
+    labels = {}
+    ui = FONT.parents[1]
+    for file in (ui / "helper.c", ui / "menu.c", ui / "menu_list.def"):
+        for en, zh in re.findall(r'LCD_LABEL\(\w+,\s*("[^"]*"),\s*("[^"]*")\)', file.read_text()):
+            labels.setdefault(ast.literal_eval(en), ast.literal_eval(zh))
+    definitions = (ui/"menu_list.def").read_text()
+    for menu, en, zh in re.findall(r'OLAFI_MENU\((\w+), "([^"]+)", "([^"]+)"\)', (ui/"olafi_menu.inc").read_text()):
+        row = next((line for line in definitions.splitlines() if re.search(r',\s*'+menu+r'\s*\)', line)), "")
+        match = re.search(r'"([^"]+)"',row)
+        if match:
+            labels[match[1]] = zh
+    entries = {}
+    for en, zh in labels.items():
+        key = 5381
+        for b in en.encode("ascii"):
+            key = (33*key+b) & 65535
+        if key in entries:
+            raise ValueError(f"Translation hash collision: {en}")
+        entries[key] = zh.encode("gb2312") + b"\0"
+    index, strings = bytearray(), bytearray()
+    for key, value in sorted(entries.items()):
+        index += struct.pack("<HH", key, 4*len(entries) + len(strings))
+        strings += value
+    return index + strings + bytes(64), len(entries)
+
+
+def pack(labels: bytes) -> tuple[bytes, int, int]:
     glyphs = lcd_glyphs((FONT / "gb2312.dat").read_bytes())
     groups: dict[int, dict[str, None]] = {}
     for line in (FONT / "pinyin.txt").read_text().splitlines():
@@ -44,7 +73,9 @@ def pack() -> tuple[bytes, int, int]:
     for code, group in sorted(groups.items()):
         index += GROUP.pack(code, len(candidates) // 2, len(group))
         candidates += "".join(group).encode("gb2312")
-    data = glyphs + index + candidates
+    program = (FONT.parents[2] / "apps/olafi_sat/sgp4.ops").read_bytes()
+    data = glyphs + index + candidates + program + labels
+    assert len(data) + HEADER.size <= 33 * 4096
     return HEADER.pack(b"OLF1", zlib.crc32(data), len(data), 0x31594452) + data, len(groups), len(candidates) // 2
 
 
@@ -53,10 +84,14 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--header", required=True, type=Path)
     args = parser.parse_args()
-    data, groups, candidates = pack()
+    labels, label_count = label_pack()
+    data, groups, candidates = pack(labels)
     args.output.write_bytes(data)
     args.header.write_text(
         f"#define OLAFI_GLYPH_BYTES {(FONT / 'gb2312.dat').stat().st_size}u\n"
+        f"#define OLAFI_LABEL_COUNT {label_count}u\n"
+        f"#define OLAFI_LABEL_OFFSET {len(data)-HEADER.size-len(labels)}u\n"
+        f"#define OLAFI_ORBIT_OFFSET {(FONT / 'gb2312.dat').stat().st_size + groups * GROUP.size + 2 * candidates}u\n"
         f"#define OLAFI_GROUPS {groups}u\n"
         f"#define OLAFI_CANDIDATES {candidates}u\n"
         f"#define OLAFI_PAYLOAD_BYTES {len(data) - HEADER.size}u\n"
