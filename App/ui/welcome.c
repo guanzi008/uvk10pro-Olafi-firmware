@@ -57,33 +57,18 @@
 static bool UI_LoadLogo(void)
 {
 #ifdef ENABLE_OLAFI
-    uint32_t header[2], fitted[2];
+    uint32_t header[2];
     uint8_t *bitmap = PY25Q16_OverlayBuffer();
     PY25Q16_ReadBuffer(LOGO_FLASH_ADDR, header, sizeof(header));
     if (header[0] != 0x31474c4fu)  /* OLG1 */
         return false;
-    PY25Q16_ReadBuffer(LOGO_BITMAP_ADDR + 1024u, fitted, sizeof(fitted));
     PY25Q16_ReadBuffer(LOGO_BITMAP_ADDR, bitmap, 1024u);
     PY25Q16_InvalidateCache();
     if (MB_Crc32Bytes(bitmap, 1024u) != header[1])
         return false;
-    /* The Studio trailer marks a pre-fitted bitmap and binds it to its CRC.
-     * Old OLG1 artwork has square logical pixels. Fit its 64 rows to 58,
-     * centred, without changing the stored picture or the text/UI geometry. */
-    if (fitted[0] == 0x3254464fu && fitted[1] == header[1]) {  /* OFT2 */
-        memcpy(gStatusLine, bitmap, sizeof(gStatusLine));
-        memcpy(gFrameBuffer, bitmap + sizeof(gStatusLine), sizeof(gFrameBuffer));
-    } else {
-        for (unsigned y = 0; y < 64; ++y) {
-            uint8_t *row = y < 8 ? gStatusLine : gFrameBuffer[y / 8 - 1];
-            if (!(y & 7)) memset(row, 0, LCD_WIDTH);
-            if (y < 3 || y >= 61) continue;
-            unsigned sy = ((y - 3) * 64 + 32) / 58;
-            for (unsigned x = 0; x < LCD_WIDTH; ++x)
-                if (bitmap[sy / 8 * LCD_WIDTH + x] & (1u << (sy & 7)))
-                    row[x] |= 1u << (y & 7);
-        }
-    }
+    /* Studio has already fitted the artwork to the native LCD pages. */
+    memcpy(gStatusLine, bitmap, sizeof(gStatusLine));
+    memcpy(gFrameBuffer, bitmap + sizeof(gStatusLine), sizeof(gFrameBuffer));
 #else
     // Skip 8-byte header, then read 128x64 bitmap (1024 B):
     // page 0 -> gStatusLine, pages 1..7 -> gFrameBuffer.

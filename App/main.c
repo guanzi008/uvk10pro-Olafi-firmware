@@ -113,8 +113,6 @@ void Main(void)
     FW_ASSETS_Init(MB_GetRunningSlot());
 #endif
 
-    boot_counter_10ms = 250;   // 2.5 sec
-
 #ifdef ENABLE_UART
     UART_Init();
     UART_Send(UART_Version, strlen(UART_Version));
@@ -273,7 +271,8 @@ void Main(void)
 #else
         if (gEeprom.POWER_ON_DISPLAY_MODE != POWER_ON_DISPLAY_MODE_NONE)
 #endif
-        {   // 2.55 second boot-up screen
+        {   // Start the visible interval after flash reads and LCD transfer.
+            boot_counter_10ms = 250;
             while (boot_counter_10ms > 0)
             {
                 if (KEYBOARD_Poll() != KEY_INVALID)

@@ -649,6 +649,10 @@ static void CMD_051D(uint32_t Port, const uint8_t *pBuffer)
             if ((Offset < 0x0E98 || Offset >= 0x0EA0) || !bIsInLockScreen || pCmd->bAllowPassword)
             {    
                 EEPROM_WriteBuffer(Offset, &pCmd->Data[i * 8U], 8);
+#ifdef ENABLE_OLAFI
+                if (Offset == SETTINGS_KEY_DISPLAY_ADDR && pCmd->Data[i * 8U + 7] <= POWER_ON_DISPLAY_MODE_LOGO)
+                    gEeprom.POWER_ON_DISPLAY_MODE = pCmd->Data[i * 8U + 7];
+#endif
             }
         }
 

@@ -50,6 +50,9 @@
 VFO_Info_t    *gTxVfo;
 VFO_Info_t    *gRxVfo;
 VFO_Info_t    *gCurrentVfo;
+#ifdef ENABLE_OLAFI
+bool gPttOnB;
+#endif
 DCS_CodeType_t gCurrentCodeType;
 VfoState_t     VfoState[2];
 
@@ -1044,7 +1047,7 @@ static void RADIO_SetTxParametersEx(bool fm)
     BK4819_SetFrequency(gCurrentVfo->pTX->Frequency);
 
     // TX compressor
-    BK4819_SetCompander((gRxVfo->Modulation == MODULATION_FM && (gRxVfo->Compander == 1 || gRxVfo->Compander >= 3)) ? gRxVfo->Compander : 0);
+    BK4819_SetCompander((gCurrentVfo->Modulation == MODULATION_FM && (gCurrentVfo->Compander == 1 || gCurrentVfo->Compander >= 3)) ? gCurrentVfo->Compander : 0);
 
     BK4819_PrepareTransmit();
 
@@ -1239,11 +1242,32 @@ void RADIO_SetVfoState(VfoState_t State)
 }
 
 
+#ifdef ENABLE_OLAFI
+static bool side_b_channel_busy(void)
+{
+    VFO_Info_t *listening = gRxVfo;
+    if (listening == gCurrentVfo && !gRxIdleMode)
+        return gCurrentFunction == FUNCTION_RECEIVE || (BK4819_ReadRegister(BK4819_REG_0C) & 2);
+
+    gRxVfo = gCurrentVfo;
+    RADIO_SetupRegisters(false);
+    SYSTEM_DelayMs(80);
+    bool busy = (BK4819_ReadRegister(BK4819_REG_0C) & 2) != 0;
+    gRxVfo = listening;
+    RADIO_SetupRegisters(false);
+    return busy;
+}
+#endif
+
 void RADIO_PrepareTX(void)
 {
     VfoState_t State = VFO_STATE_NORMAL;  // default to OK to TX
 
-    if (gEeprom.DUAL_WATCH != DUAL_WATCH_OFF)
+    if (gEeprom.DUAL_WATCH != DUAL_WATCH_OFF
+#ifdef ENABLE_OLAFI
+        && !gPttOnB
+#endif
+    )
     {   // dual-RX is enabled
 
         gDualWatchCountdown_10ms = dual_watch_count_after_tx_10ms;
@@ -1266,7 +1290,12 @@ void RADIO_PrepareTX(void)
         gUpdateStatus    = true;
     }
 
-    RADIO_SelectCurrentVfo();
+#ifdef ENABLE_OLAFI
+    if (gPttOnB)
+        gCurrentVfo = &gEeprom.VfoInfo[1];
+    else
+#endif
+        RADIO_SelectCurrentVfo();
 
 #if defined(ENABLE_K10) && !defined(ENABLE_K10_TX)
     /* First K10 bring-up builds are RX only: the K10 TX path (PA bias, BK4829
@@ -1286,7 +1315,13 @@ void RADIO_PrepareTX(void)
     } else if (SerialConfigInProgress()) {
         // TX is disabled or config upload/download in progress
         State = VFO_STATE_TX_DISABLE;
-    } else if (gCurrentVfo->BUSY_CHANNEL_LOCK && gCurrentFunction == FUNCTION_RECEIVE) {
+    } else if (gCurrentVfo->BUSY_CHANNEL_LOCK &&
+#ifdef ENABLE_OLAFI
+               (gPttOnB ? side_b_channel_busy() : gCurrentFunction == FUNCTION_RECEIVE)
+#else
+               gCurrentFunction == FUNCTION_RECEIVE
+#endif
+    ) {
         // busy RX'ing a station
         State = VFO_STATE_BUSY;
     } else if (gBatteryDisplayLevel == 0) {
@@ -1308,6 +1343,9 @@ void RADIO_PrepareTX(void)
     }
 
     if (State != VFO_STATE_NORMAL) {
+#ifdef ENABLE_OLAFI
+        if (gPttOnB) RADIO_SelectCurrentVfo();
+#endif
         // TX not allowed
         RADIO_SetVfoState(State);
 
@@ -1414,6 +1452,9 @@ void RADIO_SendEndOfTransmission(void)
 
     // send the CTCSS/DCS tail tone - allows the receivers to mute the usual FM squelch tail/crash
     RADIO_SendCssTail();
+#ifdef ENABLE_OLAFI
+    if (gPttOnB) RADIO_SelectCurrentVfo();
+#endif
     RADIO_SetupRegisters(false);
 }
 

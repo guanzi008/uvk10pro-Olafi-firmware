@@ -26,6 +26,7 @@
 #include <driver/backlight.h>
 
 /* Shared PY25Q16 locations for the two configurable boot-message lines. */
+#define SETTINGS_KEY_DISPLAY_ADDR 0x00A0A8u
 #define SETTINGS_BOOT_MESSAGE_LINE1_ADDR 0x00A0C8u
 #define SETTINGS_BOOT_MESSAGE_LINE2_ADDR 0x00A0D8u
 
@@ -142,7 +143,12 @@ enum ACTION_OPT_t {
     ACTION_OPT_GPS            = 26,   /* UV-K10 Pro: toggle the built-in GNSS */
     ACTION_OPT_BLE            = 27,   /* UV-K10 Pro: toggle the BLE module */
 
+#ifdef ENABLE_OLAFI
+    ACTION_OPT_PTT_B          = 28,
+    ACTION_OPT_LEN            = 29
+#else
     ACTION_OPT_LEN            = 28
+#endif
 };
 
 #ifdef ENABLE_VOICE

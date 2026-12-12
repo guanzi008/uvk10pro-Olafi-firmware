@@ -489,6 +489,10 @@ int MENU_GetLimits(uint8_t menu_id, int32_t *pMin, int32_t *pMax)
         case MENU_MLONG:
             //*pMin = 0;
             *pMax = SIDEFUNCTION_COUNT - 1;
+#ifdef ENABLE_OLAFI
+            if (menu_id != MENU_F1SHRT && menu_id != MENU_F2SHRT && menu_id != MENU_F3SHRT)
+                *pMax = ACTION_OPT_PTT_B - 1;
+#endif
             break;
 
 #ifdef ENABLE_FEAT_F4HWN

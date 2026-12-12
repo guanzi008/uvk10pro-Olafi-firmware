@@ -1,6 +1,6 @@
 # Olafi · UV-K10 Pro
 
-Olafi 是泉盛 UV-K10 Pro GPS＋短波版的固件。**v0.2.3-dev** 更新了开机图片的高度补偿、分类菜单计数和设备名称。Olafi Studio 可通过 USB 备份出厂校准、刷写固件、安装应用和定制开机画面。
+Olafi 是泉盛 UV-K10 Pro GPS＋短波版的固件。**v0.2.4-dev** 支持三个侧键独立设置 B 通道 PTT，开机图片可在 Studio 等比预览、写入并启用。Olafi Studio 可通过 USB 备份出厂校准、刷写固件、安装应用和定制开机画面。
 
 [打开 Olafi Studio](https://iittu.github.io/uvk10pro-Olafi-firmware/) · [下载本版整包](https://iittu.github.io/uvk10pro-Olafi-firmware/Olafi-K10-Pro-test.zip) · [刷机、机身操作与构建说明](docs/olafi.md)
 

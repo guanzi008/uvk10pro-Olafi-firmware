@@ -421,7 +421,14 @@ const char gSubMenu_SCRAMBLER[][7] FW_ASSET =
     X(ACTION_OPT_TONECALL,       LCD_LABEL(L_TONE_CALL, "TONE CALL", "音调呼叫")) \
     X(ACTION_OPT_SPECTRUM,       LCD_LABEL(L_SPECTRUM, "SPECTRUM", "频谱")) \
     X(ACTION_OPT_GPS,            "GPS") \
-    X(ACTION_OPT_BLE,            "BLE")
+    X(ACTION_OPT_BLE,            "BLE") \
+    SIDE_PTT_B(X)
+
+#ifdef ENABLE_OLAFI
+#define SIDE_PTT_B(X) X(ACTION_OPT_PTT_B, "B PTT")
+#else
+#define SIDE_PTT_B(X)
+#endif
 
 #define SIDEFUNCTION_NAME_ENTRY(action, name) [action] = name,
 const char gSubMenu_SIDEFUNCTIONS[ACTION_OPT_LEN][14] FW_ASSET =

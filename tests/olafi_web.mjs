@@ -1,7 +1,7 @@
 import {supportsRuntime} from '../web/radio.js';
 import assert from 'node:assert/strict';
 import {readFileSync,writeFileSync} from 'node:fs';
-import {attachAssets, bootPicture, logoRect, crc32, encodeText, makeContacts, makePass, readLosehuPass, view, writeLCD, writeStartup} from '../web/olafi.js';
+import {attachAssets, bootPicture, centerInk, logoRect, crc32, encodeText, makeContacts, makePass, readLosehuPass, view, writeLCD, writeStartup} from '../web/olafi.js';
 
 import {makeCatalogue,readLosehuCatalogue} from '../web/tle.js';
 
@@ -90,7 +90,7 @@ assert.ok(supportsRuntime('Olafi v0.2.3') && supportsRuntime('F4HWN v7.0.0'));
 assert.ok(!supportsRuntime('Olafi') && !supportsRuntime('8.01.49'));
 assert.deepEqual(logoRect(128,64,100), [0,0,128,64]);
 assert.deepEqual(logoRect(128,64,90), [0,3,128,58]);
-assert.deepEqual(logoRect(200,200,90), [32,3,64,58]);
+assert.deepEqual(logoRect(200,200,90), [28,0,71,64]);
 assert.deepEqual(logoRect(320,80,90), [0,17,128,29]);
 assert.deepEqual(logoRect(60,180,110), [54,0,19,64]);
 const bitmap = new Uint8ClampedArray(128 * 64 * 4).fill(255);
@@ -99,14 +99,53 @@ const packed = bootPicture({data: bitmap});
 assert.equal(packed[128 + 3], 2);
 assert.equal(packed.reduce((x, y) => x + y), 2);
 
+const centered = centerInk(packed);
+assert.equal(centered.reduce((a,b) => a+b), 128);
+assert.equal(centered[3 * 128 + 63], 128);
+assert.deepEqual(centerInk(new Uint8Array(1024)), new Uint8Array(1024));
 const logical = new Uint8Array(65536);
-await writeStartup({logicalWrite: async (address, src) => logical.set(src, address)}, ['中国', 'Olafi'], packed);
+logical.set([1, 28, 7, 27, 9, 8, 3, 0], 0xa0a8);
+const commands = [];
+const startupRadio = {
+  logicalRead: async (a, n) => logical.slice(a, a+n),
+  logicalWrite: async (a, data) => {
+    logical.set(data, a);
+    commands.push([a, Array.from(data)]);
+  },
+  readPhysical: async (a, n) => {
+    assert.ok(a >= 0xd1000 && a+n <= 0xd1408);
+    return logical.slice(a-0xd1000+0xc000, a-0xd1000+0xc000+n);
+  }
+};
+await writeStartup(startupRadio, ['中国', 'Olafi'], null);
+assert.deepEqual(Array.from(logical.slice(0xa0a8, 0xa0b0)), [1, 28, 7, 27, 9, 8, 3, 2]);
+const previousText = logical.slice(0xa0c8, 0xa0e8);
+await assert.rejects(writeStartup({...startupRadio, readPhysical: async () => new Uint8Array(8)}, null, packed));
+assert.equal(logical[0xa0af], 2);
+await writeStartup(startupRadio, null, packed);
+assert.deepEqual(Array.from(logical.slice(0xa0a8, 0xa0b0)), [1, 28, 7, 27, 9, 8, 3, 5]);
+assert.deepEqual(logical.slice(0xa0c8, 0xa0e8), previousText);
+
 assert.deepEqual(logical.subarray(0xa0c8, 0xa0cc), encodeText('中国', 4));
 assert.equal(view(logical).getUint32(0xc004, true), crc32(packed));
 assert.deepEqual(logical.slice(0xc008, 0xc408), packed);
 
 assert.equal(new TextDecoder().decode(logical.slice(0xc408,0xc40c)), 'OFT2');
 assert.equal(view(logical).getUint32(0xc40c,true), crc32(packed));
+
+if (process.argv[5]) {
+  // Native-size, asymmetric four-corner target with a centered 48 × 48 square.
+  const rgba = new Uint8ClampedArray(128 * 64 * 4).fill(255);
+  for (let y = 0; y < 64; y++) for (let x = 0; x < 128; x++) {
+    const outer = x >= 40 && x < 88 && y >= 8 && y < 56;
+    const inner = x >= 42 && x < 86 && y >= 10 && y < 54;
+    if ((outer && !inner) || ((x < 3 || x > 122) && (y < 2 || y > 60)))
+      rgba.fill(0, 4 * (128*y+x), 4 * (128*y+x) + 3);
+  }
+  commands.length = 0;
+  await writeStartup(startupRadio, null, bootPicture({data: rgba}));
+  writeFileSync(process.argv[5], JSON.stringify(commands));
+}
 
 const pass = makePass('SAT', 1800000000, 2, [[0, 14580000], [0, 14579999]]);
 assert.equal(view(pass).getUint32(28, true), 14580000);

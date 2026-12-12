@@ -8,7 +8,7 @@ static void olafi_draw_vfo(unsigned v, uint8_t line, bool selected)
     const VFO_Info_t *vfo = &gEeprom.VfoInfo[v];
     const uint16_t channel = gEeprom.ScreenChannel[v];
     const bool memory = IS_MR_CHANNEL(channel);
-    const bool transmit = gCurrentFunction == FUNCTION_TRANSMIT && gEeprom.TX_VFO == v;
+    const bool transmit = gCurrentFunction == FUNCTION_TRANSMIT && (gPttOnB ? 1u : gEeprom.TX_VFO) == v;
     const bool receive = !transmit && FUNCTION_IsRx() && gEeprom.RX_VFO == v;
     char text[22];
     memcpy(gFrameBuffer[line] + 1, selected ? olafi_VFO_Default : olafi_VFO_NotDefault,

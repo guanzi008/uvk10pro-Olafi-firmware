@@ -162,17 +162,13 @@ def check(build, out):
     bitmap = bytes([0x15, 0x80, 0x00, 0x7e]) * 256
     screen.nor[0x11000:0x11408] = struct.pack("<4sI", b"OLG1", zlib.crc32(bitmap)) + bitmap
     screen.call("UI_DisplayWelcome")
-    legacy = screen.frame()
-    for y in range(64):
-        for x in range(128):
-            expected = 3 <= y < 61 and pixel(bitmap, x, ((y-3)*64+32)//58)
-            assert pixel(legacy, x, y) == expected
+    assert screen.frame() == bitmap
     screen.nor[0x11408:0x11410] = struct.pack("<4sI", b"OFT2", zlib.crc32(bitmap))
     screen.call("UI_DisplayWelcome")
     assert screen.frame() == bitmap
     screen.nor[0x1140c] ^= 1   # trailer left over from a different upload
     screen.call("UI_DisplayWelcome")
-    assert screen.frame() == legacy
+    assert screen.frame() == bitmap
     screen.nor[0x11004] ^= 1
     screen.call("UI_DisplayWelcome")
     assert screen.frame() != bitmap

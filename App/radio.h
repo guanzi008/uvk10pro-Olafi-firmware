@@ -143,6 +143,9 @@ extern VFO_Info_t    *gRxVfo;
 
 // Equal to gTxVfo unless dual watch changes it on incomming transmition (this can only happen when XB off and DW on)
 extern VFO_Info_t    *gCurrentVfo;
+#ifdef ENABLE_OLAFI
+extern bool gPttOnB;
+#endif
 
 extern DCS_CodeType_t gCurrentCodeType;
 

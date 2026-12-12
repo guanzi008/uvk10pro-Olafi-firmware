@@ -1131,6 +1131,10 @@ static void DualwatchAlternate(void)
     #endif
 }
 
+/* Keep the panel interrupt dispatcher available to the Thumb replay tests. */
+#ifdef ENABLE_OLAFI
+__attribute__((noinline))
+#endif
 static void CheckRadioInterrupts(void)
 {
     if (SCANNER_IsScanning())
@@ -1741,16 +1745,42 @@ void CheckKeys(void)
 #endif
 
 // -------------------- PTT ------------------------
+    KEY_Code_t Key = KEYBOARD_Poll();
     const bool serialConfigInProgress = SerialConfigInProgress();
 
 #ifdef ENABLE_FEAT_F4HWN
-    const bool isPressed = GPIO_IsPttPressed() && !serialConfigInProgress;
+    bool isPressed = GPIO_IsPttPressed() && !serialConfigInProgress;
 #else
     const bool isPressed = !GPIO_CheckBit(&GPIOC->DATA, GPIOC_PIN_PTT) && !serialConfigInProgress;
 #endif
 
 #ifdef ENABLE_FEAT_F4HWN
-    if (gSetting_set_ptt_session)
+#ifdef ENABLE_OLAFI
+    /* A side PTT owns both edges. An overlapping second PTT must be released
+     * before it can start another transmission, even with one-push enabled. */
+    static bool inhibitMain, inhibitSide;
+    const bool side = (Key == KEY_SIDE1 && gEeprom.KEY_1_SHORT_PRESS_ACTION == ACTION_OPT_PTT_B) ||
+                      (Key == KEY_SIDE2 && gEeprom.KEY_2_SHORT_PRESS_ACTION == ACTION_OPT_PTT_B) ||
+                      (KEYBOARD_K10BeaconDown() && gEeprom.KEY_3_SHORT_PRESS_ACTION == ACTION_OPT_PTT_B);
+    if (side) Key = KEY_INVALID;
+    if (!isPressed) inhibitMain = false;
+    if (!side) inhibitSide = false;
+    if (gPttOnB && isPressed) inhibitMain = true;
+    if (!gPttOnB && side && (serialConfigInProgress || isPressed || gPttIsPressed ||
+                              gCurrentFunction == FUNCTION_TRANSMIT)) inhibitSide = true;
+    if (!gPttOnB && side && !inhibitSide) {
+        gPttDebounceCounter = 0;
+        gPttOnB = true;
+    }
+    isPressed = !serialConfigInProgress && (gPttOnB ? side : isPressed && !inhibitMain);
+    if (gPttOnB && (!side || serialConfigInProgress) && !gPttIsPressed)
+        gPttOnB = false;
+#endif
+    if (gSetting_set_ptt_session
+#ifdef ENABLE_OLAFI
+        && !gPttOnB
+#endif
+    )
     {
         if (serialConfigInProgress)
         {
@@ -1801,6 +1831,10 @@ void CheckKeys(void)
                 {   // stop transmitting
                     gPttDebounceCounter = 0;
                     StopTransmitting();
+#ifdef ENABLE_OLAFI
+                    if (serialConfigInProgress && side) inhibitSide = true;
+                    gPttOnB = false;
+#endif
                 }
             } 
             else 
@@ -1822,8 +1856,7 @@ void CheckKeys(void)
 
 // --------------------- OTHER KEYS ----------------------------
 
-    // scan the hardware keys
-    KEY_Code_t Key = KEYBOARD_Poll();
+    // Decode the other keys from the same hardware scan.
 #ifdef ENABLE_K10
     if (KEYBOARD_K10ExtraKey()) {
         if (gScreenToDisplay != DISPLAY_MAIN)
@@ -1939,7 +1972,11 @@ void APP_TimeSlice10ms(void)
      * F + Side3 opens the GNSS status page. */
     {
         static uint8_t beaconHeld;
-        const bool beacon = KEYBOARD_K10BeaconDown();
+        const bool beacon = KEYBOARD_K10BeaconDown()
+#ifdef ENABLE_OLAFI
+            && gEeprom.KEY_3_SHORT_PRESS_ACTION != ACTION_OPT_PTT_B
+#endif
+            ;
         if (gScreenToDisplay == DISPLAY_MAIN && gCurrentFunction != FUNCTION_TRANSMIT) {
             bool runSide3 = false;
             bool side3Long = false;

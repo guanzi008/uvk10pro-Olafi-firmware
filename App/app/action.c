@@ -148,6 +148,9 @@ void (*const action_opt_table[ACTION_OPT_LEN])(void) = {
 #ifdef ENABLE_K10
     [ACTION_OPT_GPS] = &ACTION_Gps,
     [ACTION_OPT_BLE] = &ACTION_Ble,
+#ifdef ENABLE_OLAFI
+    [ACTION_OPT_PTT_B] = &FUNCTION_NOP, /* physical press and release handled in CheckKeys */
+#endif
 #endif
 };
 
@@ -426,6 +429,12 @@ bool ACTION_PickerProcessKey(KEY_Code_t key, bool isPressed, bool isHeld)
     if (isPressed)
         gActionPickerTimeout_500ms = ACTION_PICKER_TIMEOUT_500MS;
     uint8_t *selection = &gActionPickerSelection[gActionPickerKey - 1];
+    /* A picker action has no physical release edge for a momentary PTT. */
+#ifdef ENABLE_OLAFI
+    const unsigned count = ACTION_OPT_PTT_B;
+#else
+    const unsigned count = SIDEFUNCTION_COUNT;
+#endif
 
     switch (key) {
         case KEY_UP:
@@ -433,9 +442,9 @@ bool ACTION_PickerProcessKey(KEY_Code_t key, bool isPressed, bool isHeld)
             if (isPressed && !isHeld) {
                 if (key == KEY_UP) {
                     if (--*selection == 0)
-                        *selection = SIDEFUNCTION_COUNT - 1;
+                        *selection = count - 1;
                 }
-                else if (++*selection >= SIDEFUNCTION_COUNT) {
+                else if (++*selection >= count) {
                     *selection = 1;
                 }
 

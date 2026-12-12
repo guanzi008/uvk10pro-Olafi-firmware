@@ -4,7 +4,7 @@ import struct
 import sys
 from pathlib import Path
 
-from k10_panel_elf import Radio, REGS
+from k10_panel_elf import Radio, REGS, layout
 
 
 def check(elf):
@@ -67,6 +67,85 @@ def check(elf):
             f"58={regs[0x58]:04x} 59={regs[0x59]:04x} 70={regs[0x70]:04x}")
         r.call("GENERIC_Key_PTT", 0)
         assert regs[0x59] & 0x1000 and regs[0x70] & 0x80, "PTT release did not restore RX"
+    # Drive the actual panel debounce and dispatch on three physical inputs.
+    # Only the matrix scan and PTT GPIO are simulated.
+    fields = ["offsetof(__typeof__(gEeprom), " + f + ")" for f in
+              ("KEY_1_SHORT_PRESS_ACTION", "KEY_2_SHORT_PRESS_ACTION",
+               "KEY_3_SHORT_PRESS_ACTION", "TX_VFO", "DUAL_WATCH", "RX_VFO")]
+    k1, k2, k3, tx_sel, dw, rx_sel, size, bcl, mode = layout(elf.parent, fields + [
+        "sizeof(VFO_Info_t)", "offsetof(VFO_Info_t, BUSY_CHANNEL_LOCK)", "offsetof(VFO_Info_t, Modulation)"])
+    menu_ids = layout(elf.parent, ["MENU_F1SHRT", "MENU_F2SHRT", "MENU_F3SHRT",
+                                   "MENU_F1LONG", "MENU_F2LONG", "MENU_F3LONG", "MENU_MLONG"])
+    for i, menu in enumerate(menu_ids):
+        assert r.call("MENU_GetLimits", menu, 0x20005000, 0x20005004) == 0
+        assert struct.unpack("<i", r.cpu.mem_read(0x20005004, 4))[0] == (28 if i < 3 else 27)
+    assert r.call("ACTION_IsAvailable", 28)
+    ee = r.sym["gEeprom"]
+    def store(addr, value):
+        r.cpu.mem_write(addr, bytes([value]))
+    def pointer(name):
+        return struct.unpack("<I", r.cpu.mem_read(r.sym[name], 4))[0]
+    def ticks(side=0, main=False, count=4):
+        nonlocal side_down, main_down
+        side_down, main_down = side, main
+        for _ in range(count):
+            r.call(scan)
+    def frequency():
+        return regs[0x39] << 16 | regs[0x38]
+
+    scan = next(n for n in r.sym if n.split(".")[0] == "CheckKeys")
+    ptt = next(n for n in r.sym if n.split(".")[0] == "GPIO_IsPttPressed")
+    side_down, main_down = 0, False
+    def matrix(*_):
+        put("gK10BeaconDown", int(side_down == 3), "<B")
+        returning({1: 18, 2: 17}.get(side_down, 19))
+    r.hook("KEYBOARD_Poll", matrix)
+    r.hook(ptt, lambda *_: returning(int(main_down)))
+    for addr in (k1, k2, k3):
+        store(ee + addr, 28)
+    store(ee + tx_sel, 0)
+    r.call("RADIO_SelectVfos")
+    a, b = pointer("gTxVfo"), pointer("gTxVfo") + size
+    r.call("RADIO_InitInfo", a, 1000, 14550000)
+    r.call("RADIO_InitInfo", b, 1000, 43880000)
+    r.call("RADIO_SetupRegisters", 1)
+    for side, one_push in ((1,0), (2,1), (3,1)):
+        put("gSetting_set_ptt_session", one_push, "<B")
+        store(ee + dw, int(side == 3))
+        ticks(side, count=2)
+        assert frequency() == 14550000
+        ticks(side)
+        assert r.byte("gCurrentFunction") == 1 and frequency() == 43880000, side
+        assert pointer("gCurrentVfo") == b and r.cpu.mem_read(ee + tx_sel, 1)[0] == 0
+        assert regs[0x30] & 4 and not regs[0x50] & 0x8000
+        ticks(side, main=True)  # overlapping main press cannot take over
+        ticks(main=True)
+        assert r.byte("gCurrentFunction") != 1 and frequency() == 14550000
+        ticks(main=True)
+        assert not r.byte("gPttIsPressed") and pointer("gCurrentVfo") == a
+        assert r.cpu.mem_read(ee + rx_sel, 1)[0] == 0
+        ticks()
+
+    store(ee + dw, 0)
+    put("gSetting_set_ptt_session", 0, "<B")
+    ticks(main=True)
+    assert r.byte("gCurrentFunction") == 1 and frequency() == 14550000
+    ticks(2, main=True)
+    ticks(2)
+    assert r.byte("gCurrentFunction") != 1
+    ticks(2)
+    assert not r.byte("gPttIsPressed")
+    ticks()
+
+    for addr, blocked in ((b + mode, 1), (b + bcl, 1)):
+        store(addr, blocked)
+        regs[0x0c] = 2
+        ticks(1)
+        assert r.byte("gCurrentFunction") != 1 and frequency() == 14550000
+        ticks()
+        store(addr, 0)
+        regs[0x0c] = 0
+    print("Three B PTT bindings, one-push, competing PTT, dual watch, RX restoration and TX restrictions passed")
     print("Real timed AFSK -> FM standby -> voice PTT -> packet RX passed on VHF and UHF")
 
 

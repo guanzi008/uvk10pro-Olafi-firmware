@@ -7,13 +7,15 @@ Olafi 适用于带 GPS 与 Si4732 的泉盛 UV-K10 Pro 和 8.01.10 引导程序�
 1. 正常开机并接 USB-C，在 [Olafi Studio](https://iittu.github.io/uvk10pro-Olafi-firmware/) 读取、保存已比对的出厂校准。
 2. 关机后按住 PTT 开机进入 DFU。点击「选择设备并刷写」，确认进入正常开机。
 3. 点击「安装资源与所选 App」。Olafi 的片外资源包包含 中文字库、拼音、菜单译文和卫星运算表。升级旧版时也须安装本版资源。在资源完成之前显示英文。完成时网页回读每个资源块和安装的 App。
-4. 需要开机两行文字或图片时，用「定制」页写入。机身「开机显示」选择「文字」或「图标」。图片整张居中，默认高度 90%。可在预览中将高度调至 70%–110%，100% 对应原图比例。升级前写入的旧图在机身按 58 行居中显示，原图仍在存储中。
+4. 需要开机两行文字或图片时，用「定制」页写入。选「写入并启用文字」或「写入并启用图片」，重新开机查看。图片默认 100% 等比居中，机身逐点显示已保存的 128 × 64 点阵。Studio 会在写完后读回整幅图片核对。若旧图已经调过高度，请从原始图片重新导入。原图一侧留白较多时可勾选「按可见图案居中」。若机身上仍有拉伸，可用网页内置的 48 × 48 方框按实测宽高校正。
 
 网页刷写和备份在本地 Chrome 或 Edge 与设备之间通过 Web Serial 进行。下载包含原始主固件、资源包、App、产物清单和 SHA-256。普通 App 仍占 0–44 号槽，每槽 8 KiB，保留旧字库的 45 号槽。资源分区为片外 NOR `0x102000–0x122fff`，即本单镜像配置中停用的多启动槽。Studio 会检查占用并拒绝覆盖其他固件的数据。主板原厂校准和原厂字库地址沿用 K10 布局。
 
 ## 本版操作
 
-Olafi v0.2.3-dev 的主页使用 K10 Pro 面板键位。短按 **MENU** 进入菜单分类，例如「应用」「定位蓝牙」「信道」「按键」。左右翻项，MENU 进入或确认，EXIT 逐级返回，再进分类会记住上次选中的项目。「全部」保留 Olafi 原有的编号顺序，开头是「步进频率」。应用列表、短信、信令和卫星跟踪均在「应用」内。
+在「菜单 → 按键」把任一侧键的短按功能设为「B PTT」，该键即成为按住通话、松开结束的 B 通道发射键。多个侧键可同时这样设置。该绑定占用整次按压；设置了单按切换发射时，侧键 B PTT 仍须按住。主 PTT 沿用原来的通道选择。
+
+Olafi v0.2.4-dev 的主页使用 K10 Pro 面板键位。短按 **MENU** 进入菜单分类，例如「应用」「定位蓝牙」「信道」「按键」。左右翻项，MENU 进入或确认，EXIT 逐级返回，再进分类会记住上次选中的项目。「全部」保留 Olafi 原有的编号顺序，开头是「步进频率」。应用列表、短信、信令和卫星跟踪均在「应用」内。
 
 | 主屏按键 | 功能 |
 | --- | --- |
@@ -69,7 +71,8 @@ python3 tests/k10_aprs_beacon.py build/Olafi
 python3 tests/olafi_aprs_ptt.py build/Olafi/f4hwn.k10.elf
 python3 tests/olafi_gps_position.py build/Olafi
 python3 tests/k10_panel_elf.py build/Olafi/f4hwn.k10.elf
-node tests/olafi_web.mjs build/Olafi/OlafiLCD.bin build/Olafi/apps/olafi_mdc.app build/Olafi/test-tle.bin
+node tests/olafi_web.mjs build/Olafi/OlafiLCD.bin build/Olafi/apps/olafi_mdc.app build/Olafi/test-tle.bin build/Olafi/test-boot.json
+python3 tests/olafi_boot_upload.py build/Olafi build/Olafi/test-boot.json
 python3 tests/olafi_features.py build/Olafi build/Olafi/test-tle.bin
 python3 tools/package_olafi.py --site build/Olafi/studio --screenshot build/Olafi/screens/olafi-screen.png
 python3 -m http.server 8765 --directory build/Olafi/studio

@@ -110,6 +110,8 @@ void SETTINGS_InitEEPROM(void)
             }
 #endif
 
+            bool needsWrite;
+#ifndef ENABLE_OLAFI  /* Olafi boot messages can contain GB2312. */
             // 4. Reset logo lines (clear to null for strlen() == 0)
 
             /* The two boot-message lines are contiguous in external flash. */
@@ -117,7 +119,7 @@ void SETTINGS_InitEEPROM(void)
             PY25Q16_ReadBuffer(SETTINGS_BOOT_MESSAGE_LINE1_ADDR,
                                bootMessageLines, sizeof(bootMessageLines));
 
-            bool needsWrite = false;
+            needsWrite = false;
 
             for (int line = 0; line < 2; line++) {
                 int offset = line * 16;
@@ -140,6 +142,7 @@ void SETTINGS_InitEEPROM(void)
                                     bootMessageLines, sizeof(bootMessageLines), false);
             }
 
+#endif
             // 5. Reset dBmCorrTable
             int8_t buf[7];
             PY25Q16_ReadBuffer(0x00A0B9, (uint8_t *)buf, 7);
@@ -305,7 +308,7 @@ gEeprom.FreqChannel[1]   = IS_FREQ_CHANNEL(Data16[5]) ? Data16[5] : (FREQ_CHANNE
 #endif
 
     // 0E90..0E97
-    PY25Q16_ReadBuffer(0x00A0A8, Data, 8);
+    PY25Q16_ReadBuffer(SETTINGS_KEY_DISPLAY_ADDR, Data, 8);
     gEeprom.BEEP_CONTROL                 = Data[0] & 1;
     gEeprom.KEY_M_LONG_PRESS_ACTION      = ((Data[0] >> 1) < ACTION_OPT_LEN) ? (Data[0] >> 1) : ACTION_OPT_NONE;
     gEeprom.KEY_1_SHORT_PRESS_ACTION     = (Data[1] < ACTION_OPT_LEN) ? Data[1] : ACTION_OPT_MONITOR;
@@ -1223,7 +1226,7 @@ void SETTINGS_SaveSettings(void)
     //  0e90 - 0ee0
 
     // memset(SecBuf, 0xff, 0x50);
-    PY25Q16_ReadBuffer(0x00A0A8, SecBuf, 0x50);
+    PY25Q16_ReadBuffer(SETTINGS_KEY_DISPLAY_ADDR, SecBuf, 0x50);
 
     // 0x0E90
     State = SecBuf;
