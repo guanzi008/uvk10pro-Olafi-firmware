@@ -753,11 +753,48 @@ char    edit[17];
 int     edit_index;
 bool    edit_is_uppercase = false;
 
+#ifdef ENABLE_K10_ZH
+extern bool edit_pinyin;
+extern char edit_pinyin_digits[7];
+extern uint16_t edit_candidates[ZH_CANDIDATES];
+extern uint8_t edit_candidate_count;
+
+static void UI_MENU_DrawNameEditor(void)
+{
+    char prefix[11];
+    memcpy(prefix, edit, edit_index);
+    prefix[edit_index] = 0;
+    const unsigned x = 2 + ZH_Width(prefix, 6);
+    ZH_Draw(edit, 2, 0, 0, 6);
+    UI_DrawLineBuffer(gFrameBuffer, x, 12, x + 4, 12, true);
+
+    ZH_DrawSmall(edit_pinyin ? "PY" : edit_is_uppercase ? "ABC" : "abc", 2, 0, 16, 6);
+    ZH_DrawSmall(edit_pinyin_digits, 28, 0, 16, 6);
+    if (edit_candidate_count) {
+        for (unsigned i = 0; i < edit_candidate_count; i++) {
+            uint16_t ch = edit_candidates[i];
+            const char glyph[] = {ch >> 8, ch, 0};
+            const char number[] = {'1' + i, 0};
+            ZH_Draw(glyph, 2 + 14 * i, 0, 25, 6);
+            ZH_DrawSmall(number, 5 + 14 * i, 0, 39, 6);
+        }
+        ZH_DrawSmall("1-9选字  UP/DN翻页", 2, 0, 48, 6);
+    } else if (!LCD_IS_ENGLISH) {
+        if (edit_pinyin)
+            ZH_DrawSmall("2-9拼音  MENU选字", 2, 0, 30, 6);
+        ZH_DrawSmall(ZH_PinyinAvailable() ? "#切换  长按MENU保存" : "长按MENU保存", 2, 0, 48, 6);
+    } else {
+        ZH_DrawSmall("Hold MENU to save", 2, 0, 48, 6);
+    }
+    ST7565_BlitFullScreen();
+}
+#endif
+
 static void UI_MENU_DrawTopRightRoundedBadge(const char *text, const uint8_t line, const bool center_in_area, const uint8_t area_x1, const uint8_t area_x2)
 {
     const size_t length = strlen(text);
 #ifdef ENABLE_K10_ZH
-    const size_t text_width = ZH_Width(text, FONT_SMALL_PITCH);
+    const size_t text_width = ZH_WidthSmall(text, FONT_SMALL_PITCH);
 #else
     const size_t text_width = length * (FONT_SMALL_WIDTH + 1u);
 #endif
@@ -933,6 +970,13 @@ void UI_DisplayMenu(void)
 #endif
 
     UI_DisplayClear();
+
+#ifdef ENABLE_K10_ZH
+    if (m == MENU_MEM_NAME && gIsInSubMenu && edit_index >= 0 && !gAskForConfirmation) {
+        UI_MENU_DrawNameEditor();
+        return;
+    }
+#endif
 
 #ifdef ENABLE_FEAT_F4HWN
     UI_DrawLineBuffer(gFrameBuffer, 48, 0, 48, 55, 1); // Be ware, status zone = 8 lines, the rest = 56 ->total 64
@@ -1348,8 +1392,8 @@ void UI_DisplayMenu(void)
                 }
                 else
                 {   // show the channel name being edited
-                    //UI_PrintString(edit, menu_item_x1, 0, 2, 8);
                     UI_PrintString(edit, menu_item_x1, menu_item_x2, 2, 8);
+#ifndef ENABLE_K10_ZH
                     if (edit_index < 10) {
                         // UI_PrintString("^", menu_item_x1 - 1 + (8 * edit_index),0, 4, 8); // show the cursor
                         uint8_t x = menu_item_x1 - 1;
@@ -1372,6 +1416,7 @@ void UI_DisplayMenu(void)
                         
                         UI_PrintStringSmallNormal(edit_is_uppercase ? "ABC" : "abc", 77, 0, 4);
                     }
+#endif
                 }
 
                 if (!gAskForConfirmation)

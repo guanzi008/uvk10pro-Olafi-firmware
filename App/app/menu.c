@@ -63,6 +63,9 @@
     #include "sram-overlay.h"
 #endif
 #include "ui/inputbox.h"
+#ifdef ENABLE_K10_ZH
+#include "ui/k10_zh.h"
+#endif
 #include "ui/menu.h"
 #include "ui/ui.h"
 
@@ -1481,6 +1484,151 @@ static bool MENU_IsEditingName() {
         && edit_index >= 0;
 }
 
+#ifdef ENABLE_K10_ZH
+bool edit_pinyin;
+char edit_pinyin_digits[7];
+uint16_t edit_candidates[ZH_CANDIDATES];
+uint8_t edit_candidate_count;
+static unsigned edit_candidate_page;
+
+static unsigned name_char_size(unsigned index)
+{
+    return ZH_IsPair((const uint8_t *)edit + index) ? 2 : 1;
+}
+
+static void name_cursor_left(void)
+{
+    if (edit_index)
+        edit_index -= edit_index >= 2 && name_char_size(edit_index - 2) == 2 ? 2 : 1;
+}
+
+static bool name_write(uint16_t ch)
+{
+    if (edit_index >= 10)
+        return false;
+    unsigned old_size = name_char_size(edit_index);
+    unsigned new_size = ch > 0xffu ? 2 : !!ch;
+    unsigned end = 10;
+    while (end > edit_index + old_size && edit[end - 1] == ' ')
+        end--;
+    unsigned tail = end - edit_index - old_size;
+    unsigned next = edit_index + new_size;
+    if (next + tail > 10)
+        return false;
+    memmove(edit + next, edit + edit_index + old_size, tail);
+    memset(edit + next + tail, ' ', 10 - next - tail);
+    if (new_size == 2)
+        edit[edit_index] = ch >> 8;
+    if (new_size)
+        edit[next - 1] = ch;
+    return true;
+}
+
+static void pinyin_clear(void)
+{
+    edit_pinyin_digits[0] = 0;
+    edit_candidate_count = 0;
+    edit_candidate_page = 0;
+}
+
+static void pinyin_lookup(unsigned page)
+{
+    uint32_t keys = 1;
+    for (const char *p = edit_pinyin_digits; *p; p++)
+        keys = (keys << 3) | (*p - '2');
+    unsigned count = ZH_PinyinCandidates(keys, page * ZH_CANDIDATES, edit_candidates);
+    if (count) {
+        edit_candidate_page = page;
+        edit_candidate_count = count;
+    }
+}
+
+static bool name_pinyin_key(KEY_Code_t key, bool pressed, bool held)
+{
+    if (!MENU_IsEditingName() || gAskForConfirmation || !ZH_PinyinAvailable())
+        return false;
+    if (key == KEY_F) {
+        if (pressed && !held) {
+            if (edit_pinyin) {
+                edit_pinyin = false;
+                edit_is_uppercase = false;
+            } else if (edit_is_uppercase)
+                edit_pinyin = true;
+            else
+                edit_is_uppercase = true;
+            edit_last_key = 255;
+            pinyin_clear();
+            gRequestDisplayScreen = DISPLAY_MENU;
+        }
+        return true;
+    }
+    if (!edit_pinyin)
+        return false;
+
+    const unsigned len = strlen(edit_pinyin_digits);
+    if (key == KEY_EXIT && !len)
+        return false;
+    if (key == KEY_MENU && !len)
+        return false;
+    if (key > KEY_STAR)
+        return false;
+
+    if (key == KEY_EXIT || key == KEY_MENU) {
+        if (pressed || held)
+            return true;
+        if (key == KEY_EXIT) {
+            if (edit_candidate_count)
+                edit_candidate_count = 0;
+            else
+                edit_pinyin_digits[len - 1] = 0;
+        } else if (!edit_candidate_count) {
+            pinyin_lookup(0);
+            if (!edit_candidate_count)
+                gBeepToPlay = BEEP_500HZ_60MS_DOUBLE_BEEP_OPTIONAL;
+        }
+    } else if (pressed && !held) {
+        if (edit_candidate_count && key >= KEY_1 && key <= KEY_9) {
+            unsigned candidate = key - KEY_1;
+            if (candidate < edit_candidate_count && name_write(edit_candidates[candidate])) {
+                edit_index += 2;
+                pinyin_clear();
+            } else {
+                gBeepToPlay = BEEP_500HZ_60MS_DOUBLE_BEEP_OPTIONAL;
+            }
+        } else if (key == KEY_UP || key == KEY_DOWN) {
+            if (edit_candidate_count) {
+                if (key == KEY_DOWN || edit_candidate_page)
+                    pinyin_lookup(edit_candidate_page + (key == KEY_DOWN ? 1 : -1));
+            } else if (!len) {
+                if (key == KEY_UP)
+                    name_cursor_left();
+                else if (edit_index < 10)
+                    edit_index += name_char_size(edit_index);
+            }
+        } else if (key == KEY_STAR) {
+            if (len)
+                pinyin_clear();
+            else
+                name_write(0);
+        } else if (key >= KEY_2 && key <= KEY_9 && len < sizeof(edit_pinyin_digits) - 1) {
+            edit_pinyin_digits[len] = '0' + key - KEY_0;
+            edit_pinyin_digits[len + 1] = 0;
+        }
+    }
+    gRequestDisplayScreen = DISPLAY_MENU;
+    return true;
+}
+#endif
+
+static void name_write_ascii(char c)
+{
+#ifdef ENABLE_K10_ZH
+    name_write((uint8_t)c);
+#else
+    edit[edit_index] = c;
+#endif
+}
+
 static void MENU_Key_0_to_9(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
 {
     uint8_t  Offset;
@@ -1522,7 +1670,7 @@ static void MENU_Key_0_to_9(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
 
         if (bKeyHeld)
         {
-            edit[edit_index] = '0' + key_idx;
+            name_write_ascii('0' + key_idx);
             edit_last_key = 255;
             
             gRequestDisplayScreen = DISPLAY_MENU;
@@ -1548,7 +1696,7 @@ static void MENU_Key_0_to_9(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
         {
             c -= 32;
         }
-        edit[edit_index] = c;
+        name_write_ascii(c);
 
         gRequestDisplayScreen = DISPLAY_MENU;
         return;
@@ -1773,7 +1921,11 @@ static void MENU_Key_EXIT(bool bKeyPressed, bool bKeyHeld)
 
             if (edit_index > 0)
             {   // step back one character while editing the channel name
+#ifdef ENABLE_K10_ZH
+                name_cursor_left();
+#else
                 edit_index--;
+#endif
                 edit_last_key = 255;
                 gAskForConfirmation = 0;
                 gRequestDisplayScreen = DISPLAY_MENU;
@@ -1995,6 +2147,10 @@ static void MENU_Key_MENU(const bool bKeyPressed, const bool bKeyHeld)
             edit_last_key = 255;
             edit_char_index = 0;
             edit_is_uppercase = false;
+#ifdef ENABLE_K10_ZH
+            edit_pinyin = ZH_PinyinAvailable();
+            pinyin_clear();
+#endif
 
             // make a copy so we can test for change when exiting the menu item
             memcpy(edit_original, edit, sizeof(edit_original));
@@ -2009,8 +2165,14 @@ static void MENU_Key_MENU(const bool bKeyPressed, const bool bKeyHeld)
             if (bKeyHeld) {
                 edit_index = 10;
             }
-            else if (++edit_index < 10) {
-                return;
+            else {
+#ifdef ENABLE_K10_ZH
+                edit_index += name_char_size(edit_index);
+#else
+                edit_index++;
+#endif
+                if (edit_index < 10)
+                    return;
             }
 
             // exit
@@ -2149,7 +2311,7 @@ static void MENU_Key_STAR(const bool bKeyPressed, const bool bKeyHeld)
 
         if (edit_index < 10)
         {
-            edit[edit_index] = !bKeyHeld ? '-' : '*';
+            name_write_ascii(!bKeyHeld ? '-' : '*');
             edit_last_key = 255;
 
             gRequestDisplayScreen = DISPLAY_MENU;
@@ -2238,7 +2400,12 @@ static void MENU_Key_UP_DOWN(bool bKeyPressed, bool bKeyHeld, int8_t Direction)
         if (edit_index < 10 && Direction != 0)
         {
             const char   unwanted[] = "$%&!\"':;?^`|{}_";
-            char         c          = edit[edit_index] + Direction;
+            char         c          = edit[edit_index];
+#ifdef ENABLE_K10_ZH
+            if (name_char_size(edit_index) == 2)
+                c = ' ';
+#endif
+            c += Direction;
             unsigned int i          = 0;
             while (i < sizeof(unwanted) && c >= 32 && c <= 126)
             {
@@ -2248,7 +2415,7 @@ static void MENU_Key_UP_DOWN(bool bKeyPressed, bool bKeyHeld, int8_t Direction)
                     i = 0;
                 }
             }
-            edit[edit_index] = (c < 32) ? 126 : (c > 126) ? 32 : c;
+            name_write_ascii((c < 32) ? 126 : (c > 126) ? 32 : c);
             edit_last_key = 255;
 
             gRequestDisplayScreen = DISPLAY_MENU;
@@ -2365,6 +2532,9 @@ static void MENU_Key_UP_DOWN(bool bKeyPressed, bool bKeyHeld, int8_t Direction)
 
 void MENU_ProcessKeys(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
 {
+#ifdef ENABLE_K10_ZH
+    if (!name_pinyin_key(Key, bKeyPressed, bKeyHeld))
+#endif
     switch (Key)
     {
         case KEY_0...KEY_9:
@@ -2394,7 +2564,7 @@ void MENU_ProcessKeys(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
                 if (edit_index < 10)
                 {
                     if (bKeyHeld)
-                        edit[edit_index] = '#';
+                        name_write_ascii('#');
 
                     edit_is_uppercase = !edit_is_uppercase;
                     edit_last_key = 255;

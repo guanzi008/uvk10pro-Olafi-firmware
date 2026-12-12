@@ -13,6 +13,11 @@ def hook_raw_read(r, handler):
     r.hook(symbol, handler)
 
 
+def hook_flash_wait(r):
+    symbol = next(name for name in r.sym if name.split(".")[0] == "WaitWIP")
+    r.hook(symbol, lambda *_: None)
+
+
 def install_font(r, build):
     package = (build / "K10Font.app").read_bytes()
     code_size, = struct.unpack_from("<I", package, 8)
@@ -26,7 +31,7 @@ def install_font(r, build):
 class Display(Radio):
     def __init__(self, build, nor):
         super().__init__(build / "f4hwn.k10.elf")
-        self.hook("WaitWIP.lto_priv.0", lambda *_: None)
+        hook_flash_wait(self)
         install_font(self, build)
         self.cpu.mem_write(self.sym["gBatteryVoltageAverage"], struct.pack("<H", 763))
         self.cpu.mem_write(self.sym["gBatteryDisplayLevel"], b"\x05")
@@ -104,6 +109,26 @@ def screens(build, nor):
         r.call("UI_DisplayStatus.part.0")
         yield "main-" + lang, r.frame()
 
+    # Draw both name rows through the actual dual-watch home screen.
+    name_mode, mode_offset = layout(build, ["MDF_NAME_FREQ",
+        "offsetof(__typeof__(gEeprom),CHANNEL_DISPLAY_MODE)"])
+    r.cpu.mem_write(ee + mode_offset, bytes([name_mode]))
+    for i, name, freq in ((0, "中国无线电", 43880000), (1, "A中国无线", 14550000)):
+        r.nor[i * 16:(i + 1) * 16] = struct.pack("<I", freq) + bytes(12)
+        r.nor[0x8000 + i * 2:0x8002 + i * 2] = bytes(2)
+        r.nor[0x4000 + i * 16:0x4010 + i * 16] = name.encode("gb2312").ljust(16, b"\0")
+        r.call("RADIO_InitInfo", ee + off + i * size, i, freq)
+        r.cpu.mem_write(ee + channel + i * 2, struct.pack("<H", i))
+    r.call("RADIO_SelectVfos")
+    r.call("UI_DisplayMain")
+    frame = r.frame()
+    for base in (0, 4):
+        name_line = frame[(1 + base) * 128 + 36:(1 + base) * 128 + 100]
+        freq_line = frame[(2 + base) * 128 + 36:(2 + base) * 128 + 100]
+        assert any(name_line) and any(freq_line)
+        assert not any(columns & 0x80 for columns in freq_line)
+    yield "main-dual-name-freq", frame
+
     # Compare all 144 pixels with Dondji's shipped glyph, without scaling.
     r.call("UI_DisplayClear")
     r.call("UI_PrintString",r.put(0,"中"),0,0,1,8)
@@ -158,6 +183,90 @@ def screens(build, nor):
         if length in (9,67): yield f"aprs-{length}",frame
 
 
+def channel_rename(build, nor):
+    r = Display(build, nor)
+    # The real factory font marker enables the 3,755-character dictionary.
+    r.nor[0x7e0a8:0x7e0ac] = b"\xfe\x08\x08\x08"
+    r.call("ZH_RefreshLanguage")
+    assert r.call("ZH_PinyinAvailable") == 1
+    ids = layout(build, ["MENU_MEM_NAME", "CAT_CHANNELS",
+                         "KEY_MENU", "KEY_EXIT", "KEY_F", "KEY_STAR", "KEY_UP", "KEY_DOWN"])
+    menu, category, enter, exit_key, mode, delete, up, down = ids
+    for symbol, value in (("gMenuLevel", 1), ("gMenuCategory", category)):
+        r.cpu.mem_write(r.sym[symbol], bytes([value]))
+    r.call("UI_MENU_BuildView")
+    r.cpu.mem_write(r.sym["gMenuCursor"], bytes([r.call("UI_MENU_GetViewPos", menu)]))
+    r.nor[:16] = struct.pack("<I", 43880000) + bytes(12)
+    r.nor[0x8000:0x8002] = bytes(2)
+
+    def press(key, held=False):
+        r.call("MENU_ProcessKeys", key, 1, 0)
+        if held:
+            r.call("MENU_ProcessKeys", key, 1, 1)
+        r.call("MENU_ProcessKeys", key, 0, int(held))
+
+    def edit():
+        return r.cpu.mem_read(r.sym["edit"], 10).decode("gb2312")
+
+    def lookup(keys, target):
+        for key in keys:
+            press(int(key))
+        press(enter)
+        for _ in range(20):
+            count = r.byte("edit_candidate_count")
+            candidates = r.cpu.mem_read(r.sym["edit_candidates"], count * 2)
+            values = tuple(struct.unpack(f"<{count}H", candidates))
+            if target in values:
+                return values.index(target) + 1
+            press(down)
+        raise AssertionError((keys, target))
+
+    press(enter)
+    press(enter)
+    assert r.byte("edit_pinyin") == 1
+    assert edit() == " " * 10
+
+    # A draft can be corrected before looking up a syllable.
+    press(9)
+    press(exit_key)
+    assert r.byte("edit_pinyin_digits") == 0
+    select = lookup("94664", 0xd6d0)  # zhong
+    r.call("UI_DisplayMenu")
+    yield "pinyin-candidates", r.frame()
+    press(select)
+    press(lookup("54", 0xbccc))  # ji, found after paging
+    assert edit().rstrip() == "中继"
+    press(up)
+    assert r.byte("edit_index") == 2
+    press(delete)
+    assert edit().rstrip() == "中"
+    press(lookup("54", 0xbccc))
+    press(mode)
+    assert r.byte("edit_pinyin") == 0
+    press(mode)
+    press(2)
+    assert edit().rstrip() == "中继A"
+    press(enter, held=True)
+    assert r.byte("gAskForConfirmation") == 1
+    press(enter)
+    assert r.byte("gFlagAcceptSetting")
+    r.call("MENU_AcceptSetting")
+    r.call("SETTINGS_FetchChannelName", SCRATCH, 0)
+    assert r.cpu.mem_read(SCRATCH, 6) == "中继A".encode("gb2312") + b"\0"
+
+    # Editing a previously saved Chinese name in English moves by whole glyphs.
+    r.cpu.mem_write(r.sym["gK10EnglishPreference"], b"\x01")
+    r.call("ZH_RefreshLanguage")
+    assert not r.call("ZH_PinyinAvailable")
+    r.cpu.mem_write(r.sym["gIsInSubMenu"], b"\0")
+    press(enter)
+    press(enter)
+    press(enter)
+    assert r.byte("edit_index") == 2
+    press(2)
+    assert edit().rstrip() == "中aA"
+
+
 def verify_language_storage(build):
     class SettingsRadio(Radio):
         def write(self, addr, buf, size, append):
@@ -166,7 +275,7 @@ def verify_language_storage(build):
 
     r = SettingsRadio(build/"f4hwn.k10.elf")
     r.nor.extend(b"\xff" * (0x200000 - len(r.nor)))
-    r.hook("WaitWIP.lto_priv.0", lambda *_: None)
+    hook_flash_wait(r)
     stock = bytearray(b"\xff"*0x12000)
     channel = bytearray(64)
     struct.pack_into("<II",channel,0,43880000,0)
@@ -324,6 +433,7 @@ if __name__ == "__main__":
     chars = re.findall(r'/\* (.) \*/', font)
     verify_packages(args.build)
     frames = dict(screens(args.build,nor))
+    frames.update(channel_rename(args.build, nor))
     for app in ("SystemInfo","SWRadio","BroadcastFM"):
         frames[app] = app_screen(args.build,nor,app)
         frames[app+"-en"] = app_screen(args.build,nor,app,True)
@@ -339,4 +449,4 @@ if __name__ == "__main__":
         if args.frames:
             args.frames.mkdir(parents=True,exist_ok=True)
             (args.frames/(name+".lcd")).write_bytes(image)
-    print(f"{len(chars)} Dondji glyphs, packaged labels, menu rendering and APRS boundaries passed")
+    print(f"{len(chars)} Dondji glyphs, bilingual layouts, channel rename and APRS boundaries passed")

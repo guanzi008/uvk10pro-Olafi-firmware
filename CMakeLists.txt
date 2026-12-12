@@ -138,7 +138,7 @@ if(ENABLE_K10_ZH)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/pack_k10_font.py" --header "${font_resource_header}"
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/pack_k10_font.py" "${CMAKE_CURRENT_BINARY_DIR}/K10Font.app"
         DEPENDS tools/pack_k10_font.py App/ui/k10_zh_font.inc App/apps/pack_app.py
-                App/apps/app_overlay.h App/apps/app_api.h VERBATIM)
+                App/ui/fonts/k10-zh/pinyin-runs.txt App/apps/app_overlay.h App/apps/app_api.h VERBATIM)
     target_sources(${EXE_NAME} PRIVATE "${font_resource_header}")
     target_include_directories(${EXE_NAME} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 endif()

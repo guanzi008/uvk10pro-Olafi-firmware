@@ -2044,66 +2044,39 @@ void UI_DisplayMain(void)
                         {   // no channel name, show the channel number instead
                             sprintf(String, LCD_STR("CH-%04u", "信道%04u"), displayChannel + 1);
                         }
-#ifdef ENABLE_K10_ZH
-                        const bool chinese_name = ZH_HasText(String);
+                        const bool show_frequency = gEeprom.CHANNEL_DISPLAY_MODE == MDF_NAME_FREQ;
+#ifdef ENABLE_FEAT_F4HWN
+                        const bool single = isMainOnly() && !MO_APRS;
+#else
+                        const bool single = false;
 #endif
-
-                        if (gEeprom.CHANNEL_DISPLAY_MODE == MDF_NAME) {
+                        if (!show_frequency || single) {
                             String[10] = 0;
                             UI_PrintString(String, 33, 0, line, 8);
                         }
-                        else {
 #ifdef ENABLE_FEAT_F4HWN
-                            if (isMainOnly() && !MO_APRS)
-                            {
-                                String[10] = 0;
-                                UI_PrintString(String, 33, 0, line, 8);
-                            }
-                            else
-                            {
-                                if(activeTxVFO == vfo_num) {
-                                    UI_PrintStringSmallBold(String, 32 + 4, 0, line);
-                                }
-                                else
-                                {
-                                    UI_PrintStringSmallNormal(String, 32 + 4, 0, line);     
-                                }
-                            }
-#else
-                            UI_PrintStringSmallBold(String, 32 + 4, 0, line);
+                        else if (activeTxVFO != vfo_num)
+                            UI_PrintStringSmallNormal(String, 36, 0, line);
 #endif
+                        else
+                            UI_PrintStringSmallBold(String, 36, 0, line);
 
 #ifdef ENABLE_FEAT_F4HWN
-                            if (isMainOnly() && !MO_APRS)
-                            {
-                                UI_FormatFrequency(frequency, String);
-                                if(frequency < _1GHz_in_KHz) {
-                                    // show the remaining 2 small frequency digits
-                                    UI_PrintStringSmallNormal(String + 7, 113, 0, line + 4);
-                                    String[7] = 0;
-                                    // show the main large frequency digits
-                                    UI_DisplayFrequency(String, 32, line + 3, false);
-                                }
-                                else
-                                {
-                                    // show the frequency in the main font
-                                    UI_PrintString(String, 32, 0, line + 3, 8);
-                                }
+                        if (show_frequency && single) {
+                            UI_FormatFrequency(frequency, String);
+                            if (frequency < _1GHz_in_KHz) {
+                                UI_PrintStringSmallNormal(String + 7, 113, 0, line + 4);
+                                String[7] = 0;
+                                UI_DisplayFrequency(String, 32, line + 3, false);
                             }
                             else
-                            {
-                                sprintf(String, "%03u.%05u", frequency / 100000, frequency % 100000);
-#ifdef ENABLE_K10_ZH
-                                if (chinese_name)
-                                    GUI_DisplaySmallest(String, 36, line * 8u + 12u, false, true);
-                                else
+                                UI_PrintString(String, 32, 0, line + 3, 8);
+                        }
+                        else
 #endif
-                                UI_PrintStringSmallNormal(String, 32 + 4, 0, line + 1);
-                            }
-#else                           // show the channel frequency below the channel number/name
+                        if (show_frequency) {
                             sprintf(String, "%03u.%05u", frequency / 100000, frequency % 100000);
-                            UI_PrintStringSmallNormal(String, 32 + 4, 0, line + 1);
-#endif
+                            UI_PrintStringSmallNormal(String, 36, 0, line + 1);
                         }
 
                         break;

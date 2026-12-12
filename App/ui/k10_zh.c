@@ -13,19 +13,25 @@
 
 uint8_t gK10EnglishPreference;
 static bool font_pack_ready;
+static bool pinyin_ready;
 
 void ZH_RefreshLanguage(void)
 {
     app_header_t h;
     PY25Q16_ReadBuffer(APP_SLOT_BASE(K10_FONT_SLOT), &h, sizeof(h));
-    font_pack_ready = h.magic == APP_MAGIC && (h.flags & APP_FLAG_COMMITTED) &&
-                      h.code_crc32 == ZH_FONT_CODE_CRC && h.asset_crc == ZH_FONT_ASSET_CRC;
+    const bool valid = h.magic == APP_MAGIC && (h.flags & APP_FLAG_COMMITTED) &&
+                       h.asset_crc == ZH_FONT_ASSET_CRC;
+    const bool has_table = valid && h.code_crc32 == ZH_FONT_CODE_CRC;
+    font_pack_ready = has_table || (valid && h.code_crc32 == ZH_FONT_LEGACY_CODE_CRC);
     gK10English = gK10EnglishPreference;
-    if (!font_pack_ready && !gK10English) {
+    pinyin_ready = false;
+    if (!gK10English) {
         uint32_t factory_glyph;
         /* Check the center stroke of 中 in the factory GB2312 table. */
         PY25Q16_ReadBufferPhysical(0x7e0a8u, &factory_glyph, sizeof(factory_glyph));
-        gK10English = factory_glyph != 0x080808feu;
+        const bool factory_ready = factory_glyph == 0x080808feu;
+        gK10English = !font_pack_ready && !factory_ready;
+        pinyin_ready = has_table && factory_ready;
     }
 }
 
@@ -41,11 +47,11 @@ bool ZH_HasText(const char *text)
     return false;
 }
 
-unsigned ZH_Width(const char *text, unsigned pitch)
+static unsigned text_width(const char *text, unsigned pitch, unsigned zh_pitch)
 {
     unsigned w = 0;
     for (const uint8_t *p = (const uint8_t *)text; *p; ++p) {
-        if (ZH_IsPair(p)) { w += 13; ++p; }
+        if (ZH_IsPair(p)) { w += zh_pitch; ++p; }
         else w += pitch;
     }
     return w;
@@ -73,77 +79,141 @@ static const uint8_t *glyph(const uint8_t *p, uint8_t rows[18])
     return NULL;
 }
 
-static void __attribute__((noinline)) draw_factory_glyph(const uint8_t *p, unsigned x, unsigned y)
+unsigned ZH_Width(const char *text, unsigned pitch)
 {
-    /* The factory GB2312 table contains two LCD pages per 16-column glyph.
-     * Fold the outer strokes into the 12x12 box used by the Chinese UI. */
-    uint8_t raw[32];
-    unsigned index = (p[0] - 0xa1u) * 94u + p[1] - 0xa1u;
-    PY25Q16_ReadBufferPhysical(0x56c00u + 32u * index, raw, sizeof(raw));
-    raw[13] |= raw[14];
-    raw[29] |= raw[30];
-    const unsigned shift = y & 7u;
-    for (unsigned i = 2; i < 14; ++i) {
-        unsigned ink = raw[i] | (raw[i + 16] << 8);
-        ink = ink == 0xffffu ? 0x801u : ((ink >> 2) & 0xfffu) |
-              ((ink >> 1) & 1u) | ((ink >> 3) & 0x800u);
-        ink <<= shift;
-        uint8_t *dst = &gFrameBuffer[y / 8u][x + i - 2u];
-        dst[0] |= ink;
-        dst[LCD_WIDTH] |= ink >> 8;
-        if (shift > 4u)
-            dst[2u * LCD_WIDTH] |= ink >> 16;
+    return text_width(text, pitch, 13);
+}
+
+unsigned ZH_WidthSmall(const char *text, unsigned pitch)
+{
+    return text_width(text, pitch, 9);
+}
+
+static void draw_column(unsigned x, unsigned y, unsigned ink)
+{
+    for (unsigned page = y / 8; ink; page++) {
+        ink <<= y & 7u;
+        gFrameBuffer[page][x] |= ink;
+        ink >>= 8;
+        y = 0;
     }
 }
 
-void ZH_Draw(const char *text, unsigned x, unsigned end, unsigned y, unsigned pitch)
+static void draw_glyph(const uint8_t *p, unsigned x, unsigned y, bool small)
 {
-    if (x >= LCD_WIDTH || y + 12 > FRAME_LINES * 8) return;
-    unsigned limit = end > x && end < LCD_WIDTH ? end + 1 : LCD_WIDTH;
-    unsigned width = ZH_Width(text,pitch);
-    if (end > x && width < limit - x) x += (limit - x - width) / 2;
+    uint8_t raw[32];
+    uint16_t column[12] = {0};
+    if (font_pack_ready && glyph(p, raw)) {
+        for (unsigned row = 0; row < 12; row++) {
+            const uint8_t *pair = raw + 3u * (row / 2u);
+            unsigned bits = (row & 1u) ? ((pair[1] & 15u) << 8 | pair[2])
+                                       : (pair[0] << 4 | pair[1] >> 4);
+            for (unsigned col = 0; col < 12; col++)
+                if (bits & (0x800u >> col)) column[col] |= 1u << row;
+        }
+    } else {
+        /* Fold the outer strokes of the factory 16x16 glyph into 12x12. */
+        unsigned index = (p[0] - 0xa1u) * 94u + p[1] - 0xa1u;
+        PY25Q16_ReadBufferPhysical(0x56c00u + 32u * index, raw, sizeof(raw));
+        raw[13] |= raw[14];
+        raw[29] |= raw[30];
+        for (unsigned i = 0; i < 12; ++i) {
+            unsigned ink = raw[i + 2] | (raw[i + 18] << 8);
+            column[i] = ink == 0xffffu ? 0x801u : ((ink >> 2) & 0xfffu) |
+                        ((ink >> 1) & 1u) | ((ink >> 3) & 0x800u);
+        }
+    }
+
+    if (!small) {
+        for (unsigned i = 0; i < 12; ++i)
+            draw_column(x + i, y, column[i]);
+        return;
+    }
+
+    /* Map every three source rows/columns to two, keeping thin strokes. */
+    for (unsigned i = 0; i < 8; ++i) {
+        unsigned col = i + (i + 1) / 2;
+        unsigned ink = column[col];
+        if (!(i & 1u)) ink |= column[col + 1];
+        unsigned compact = 0;
+        for (unsigned row = 0; row < 8; row += 2, ink >>= 3)
+            compact |= (((ink | ink >> 1) & 1u) | ((ink >> 1) & 2u)) << row;
+        draw_column(x + i, y, compact);
+    }
+}
+
+static void draw_text(const char *text, unsigned x, unsigned end, unsigned y,
+                      unsigned pitch, unsigned size)
+{
+    if (x >= LCD_WIDTH || y + size > FRAME_LINES * 8) return;
+    const unsigned limit = end > x && end < LCD_WIDTH ? end + 1 : LCD_WIDTH;
+    if (end > x) {
+        const unsigned width = text_width(text, pitch, size + 1u);
+        if (width < limit - x) x += (limit - x - width) / 2;
+    }
     for (const uint8_t *p = (const uint8_t *)text; *p; ++p) {
         if (ZH_IsPair(p)) {
-            if (x + 12 > limit) break;
-            uint8_t storage[18];
-            const uint8_t *rows = font_pack_ready ? glyph(p, storage) : NULL;
-            if (!rows) {
-                draw_factory_glyph(p++, x, y);
-                x += 13;
-                continue;
-            }
-            ++p;
-            for (unsigned row = 0; row < 12; row++) {
-                const uint8_t *pair_rows = rows + 3u * (row / 2u);
-                uint16_t ink = (row & 1u) ? ((pair_rows[1] & 15u) << 8 | pair_rows[2])
-                                          : (pair_rows[0] << 4 | pair_rows[1] >> 4);
-                uint8_t *dst = &gFrameBuffer[(y+row)/8][x];
-                uint8_t bit = 1u << ((y+row)%8);
-                for (unsigned col = 0; col < 12; col++)
-                    if (ink & (0x800u >> col)) dst[col] |= bit;
-            }
-            x += 13;
+            if (x + size > limit) break;
+            draw_glyph(p++, x, y, size == 8);
+            x += size + 1;
         } else {
             if (x + 5 > limit) break;
             if (*p > ' ' && *p < 127) {
-                const uint8_t *g = gFontSmallK10[*p-33];
-                const unsigned page = (y + 2) / 8;
-                uint8_t *top = &gFrameBuffer[page][x];
-                uint8_t *bottom = &gFrameBuffer[page + 1][x];
-                const unsigned shift = (y + 2) & 7u;
-                for (unsigned col = 0; col < 5; col++) {
-                    unsigned ink = (unsigned)g[col] << shift;
-                    top[col] |= ink;
-                    bottom[col] |= ink >> 8;
-                }
+                const uint8_t *g = gFontSmallK10[*p - 33];
+                for (unsigned col = 0; col < 5; col++)
+                    draw_column(x + col, y + (size == 12 ? 2u : 0u), g[col]);
             }
             x += pitch;
         }
     }
 }
 
-#include <string.h>
-#include "ui/language.h"
+void ZH_Draw(const char *text, unsigned x, unsigned end, unsigned y, unsigned pitch)
+{
+    draw_text(text, x, end, y, pitch, 12);
+}
+
+void ZH_DrawSmall(const char *text, unsigned x, unsigned end, unsigned y, unsigned pitch)
+{
+    draw_text(text, x, end, y, pitch, 8);
+}
+
+bool ZH_PinyinAvailable(void)
+{
+    return pinyin_ready;
+}
+
+unsigned ZH_PinyinCandidates(uint32_t keys, unsigned skip, uint16_t out[ZH_CANDIDATES])
+{
+    uint32_t addr = APP_SLOT_BASE(K10_FONT_SLOT) + APP_CODE_OFFSET + ZH_PINYIN_OFFSET;
+    unsigned index = 0, found = 0;
+    for (unsigned remaining = ZH_PINYIN_SIZE; remaining;) {
+        uint8_t runs[72];
+        unsigned size = remaining < sizeof(runs) ? remaining : sizeof(runs);
+        PY25Q16_ReadBuffer(addr, runs, size);
+        for (unsigned i = 0; i < size; i += 3) {
+            uint32_t run = runs[i] | ((uint32_t)runs[i + 1] << 8) |
+                           ((uint32_t)runs[i + 2] << 16);
+            unsigned count = (run & 31u) + 1u;
+            if ((run >> 5) == keys && skip >= count)
+                skip -= count;
+            else if ((run >> 5) == keys) {
+                for (unsigned j = skip; j < count; j++) {
+                    unsigned ch = index + j;
+                    out[found++] = ((0xb0u + ch / 94) << 8) | (0xa1u + ch % 94);
+                    if (found == ZH_CANDIDATES)
+                        return found;
+                }
+                skip = 0;
+            }
+            index += count;
+        }
+        addr += size;
+        remaining -= size;
+    }
+    return found;
+}
+
 #include "ui/k10_labels.inc"
 
 void K10_ReadLabel(char *dst, const char *src, uint32_t size)
@@ -152,7 +222,22 @@ void K10_ReadLabel(char *dst, const char *src, uint32_t size)
     const uint8_t tag = (uint8_t)src[0];
     if (tag && tag < 32u) {
         src = k10_labels + (tag - 1u) * 256u + (uint8_t)src[1];
-        if (!gK10English) src += strlen(src) + 1u;
+        if (!gK10English) {
+            src += strlen(src) + 1u;
+            while (*src && --size) {
+                uint8_t ch = *src++;
+                if (ch >= 0x80u && ch <= 0xa0u) {
+                    if (size < 2) break;
+                    uint16_t pair = k10_label_pairs[ch - 0x80u];
+                    *dst++ = pair >> 8;
+                    ch = pair;
+                    size--;
+                }
+                *dst++ = ch;
+            }
+            *dst = 0;
+            return;
+        }
     }
     strncpy(dst, src, size - 1u);
     dst[size - 1u] = 0;

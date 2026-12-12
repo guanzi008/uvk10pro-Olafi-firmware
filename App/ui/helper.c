@@ -207,7 +207,7 @@ void UI_PrintStringSmall(const char *pString, uint8_t Start, uint8_t End, uint8_
     if (ZH_HasText(pString)) {
         unsigned x = Start % LCD_WIDTH, page = Line + Start / LCD_WIDTH;
         if (page >= FRAME_LINES) return;
-        ZH_Draw(pString, x, End, MIN(page * 8u, FRAME_LINES * 8u - 12u), char_spacing);
+        ZH_DrawSmall(pString, x, End, page * 8u, char_spacing);
         return;
     }
 #endif
@@ -246,7 +246,7 @@ void UI_PrintStringSmallNormalInverse(const char *pString, uint8_t Start, uint8_
 
     uint8_t x_start = Start;
 #ifdef ENABLE_K10_ZH
-    uint8_t x_end = MIN(Start + ZH_Width(pString, char_width) + 1u, LCD_WIDTH - 1u);
+    uint8_t x_end = MIN(Start + ZH_WidthSmall(pString, char_width) + 1u, LCD_WIDTH - 1u);
 #else
     uint8_t x_end = Start + (strlen(pString) * char_width) + 1;
 #endif
@@ -387,7 +387,7 @@ static void sort(int16_t *a, int16_t *b)
                                     bool statusbar, bool fill) {
 #ifdef ENABLE_K10_ZH
       if (ZH_HasText(pString)) {
-          if (!statusbar) ZH_Draw(pString, x, 0, MIN(y, FRAME_LINES * 8u - 12u), 6);
+          if (!statusbar) ZH_DrawSmall(pString, x, 0, y, 6);
           return;
       }
 #endif

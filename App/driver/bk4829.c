@@ -45,15 +45,25 @@ static const uint16_t FSK_RogerTable[7] = {0xF1A2, 0x7446, 0x61A4, 0x6544, 0x4E8
 
 static uint16_t gBK4819_GpioOutState;
 
-#define SHORT_DELAY()                                                          \
-  __asm volatile("nop\n nop\n nop\n nop\n nop\n"                               \
-                 "nop\n nop\n nop\n nop\n nop\n"                               \
-                 "nop\n nop\n nop\n nop\n nop\n"                               \
-                 "nop\n nop\n nop\n nop\n nop\n"                               \
-                 "nop\n nop\n nop\n nop\n nop\n"                               \
-                 "nop\n nop\n nop\n nop\n nop\n"                               \
-                 "nop\n nop\n nop\n nop\n nop\n"                               \
-                 "nop\n nop\n nop\n nop\n nop\n")
+#ifdef ENABLE_K10_ZH
+/* Keep one copy of the delay in the bilingual image. Retain every NOP so
+ * the call adds margin to the BK4829 bus settling time. */
+static void __attribute__((noinline)) SHORT_DELAY(void)
+{
+    __asm volatile(".rept 40\n nop\n .endr" ::: "memory");
+}
+#else
+/* List the NOPs explicitly so GCC accounts for the inline Thumb branch span. */
+#define SHORT_DELAY() \
+    __asm volatile("nop\n nop\n nop\n nop\n nop\n" \
+                   "nop\n nop\n nop\n nop\n nop\n" \
+                   "nop\n nop\n nop\n nop\n nop\n" \
+                   "nop\n nop\n nop\n nop\n nop\n" \
+                   "nop\n nop\n nop\n nop\n nop\n" \
+                   "nop\n nop\n nop\n nop\n nop\n" \
+                   "nop\n nop\n nop\n nop\n nop\n" \
+                   "nop\n nop\n nop\n nop\n nop\n" ::: "memory")
+#endif
 
 bool gRxIdleMode;
 
@@ -249,22 +259,28 @@ static uint16_t BK4819_ReadU16(void)
 static uint16_t reg_30_cache = 0xFFFF;
 static uint16_t reg_47_cache = 0xFFFF;
 
-uint16_t BK4819_ReadRegister(BK4819_REGISTER_t Register)
+static void BK4819_BeginTransfer(uint8_t command)
 {
-    uint16_t Value;
-
     CS_Release();
     SCL_Reset();
     SHORT_DELAY();
-
     CS_Assert();
-    BK4819_WriteU8(Register | 0x80);
-    Value = BK4819_ReadU16();
+    BK4819_WriteU8(command);
+}
+
+static void BK4819_EndTransfer(void)
+{
     CS_Release();
     SHORT_DELAY();
-
     SCL_Set();
     SDA_Set();
+}
+
+uint16_t BK4819_ReadRegister(BK4819_REGISTER_t Register)
+{
+    BK4819_BeginTransfer(Register | 0x80);
+    uint16_t Value = BK4819_ReadU16();
+    BK4819_EndTransfer();
 
     if (Register == BK4819_REG_30)
         reg_30_cache = Value;
@@ -289,68 +305,40 @@ void BK4819_WriteRegister(BK4819_REGISTER_t Register, uint16_t Data)
         reg_47_cache = Data;
     }
 
-    CS_Release();
-    SCL_Reset();
-    SHORT_DELAY();
-
-    CS_Assert();
-    BK4819_WriteU8(Register);
+    BK4819_BeginTransfer(Register);
     SHORT_DELAY();
 
     BK4819_WriteU16(Data);
     SHORT_DELAY();
-
-    CS_Release();
-    SHORT_DELAY();
-
-    SCL_Set();
-    SDA_Set();
+    BK4819_EndTransfer();
 }
 
-void BK4819_WriteU8(uint8_t Data)
+static void BK4819_WriteBits(uint16_t data, unsigned count)
 {
-    unsigned int i;
-
     SCL_Reset();
-    for (i = 0; i < 8; i++)
-    {
-        if ((Data & 0x80) == 0)
-            SDA_Reset();
-        else
+    for (unsigned bit = 0; bit < count; bit++) {
+        if (data & 0x8000u)
             SDA_Set();
+        else
+            SDA_Reset();
 
         SHORT_DELAY();
         SCL_Set();
         SHORT_DELAY();
-
-        Data <<= 1;
-
         SCL_Reset();
         SHORT_DELAY();
+        data <<= 1;
     }
 }
 
-void BK4819_WriteU16(uint16_t Data)
+void BK4819_WriteU8(uint8_t data)
 {
-    unsigned int i;
+    BK4819_WriteBits((uint16_t)data << 8, 8);
+}
 
-    SCL_Reset();
-    for (i = 0; i < 16; i++)
-    {
-        if ((Data & 0x8000) == 0)
-            SDA_Reset();
-        else
-            SDA_Set();
-
-        SHORT_DELAY();
-        SCL_Set();
-
-        Data <<= 1;
-
-        SHORT_DELAY();
-        SCL_Reset();
-        SHORT_DELAY();
-    }
+void BK4819_WriteU16(uint16_t data)
+{
+    BK4819_WriteBits(data, 16);
 }
 
 void BK4819_SetAGC(bool enable)
