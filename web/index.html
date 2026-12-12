@@ -6,8 +6,8 @@
   <meta name="theme-color" content="#201334">
   <meta name="description" content="Olafi UV-K10 Pro 固件下载、USB 刷机和 App 安装。">
   <title>Olafi Studio · UV-K10 Pro</title>
-  <link rel="stylesheet" href="./style.css">
-  <script type="module" src="./studio.js"></script>
+  <link rel="stylesheet" href="./style.css?studio=2">
+  <script type="module" src="./studio.js?studio=2"></script>
 </head>
 <body>
   <header>
@@ -37,6 +37,12 @@
       <p id="status" role="status">使用桌面 Chrome 或 Edge 连接 USB。</p>
       <progress id="progress" max="1" hidden></progress>
     </aside>
+    <dialog id="transfer" aria-labelledby="transfer-title" aria-describedby="transfer-stage" tabindex="-1">
+      <h2 id="transfer-title"></h2>
+      <div class="transfer-line"><p id="transfer-stage" role="status"></p><output id="transfer-percent" aria-hidden="true"></output></div>
+      <progress id="transfer-bar" aria-labelledby="transfer-title" max="1"></progress>
+      <button type="button" id="transfer-close">关闭</button>
+    </dialog>
     <div class="grid workflow" id="flash">
       <section class="card">
         <h2>备份校准</h2>
@@ -45,21 +51,25 @@
       </section>
       <section class="card">
         <h2>刷写主固件</h2>
-        <p>关机，按住 PTT 开机进入 DFU，再选择设备。主固件写完后切回正常开机。</p>
+        <p>关机，按住 PTT 开机进入 BL，再选择设备。写完后松开 PTT 并正常开机。已能进主页、只需补装字库的手台可直接使用下方的字库工具。</p>
         <div class="buttons">
           <button type="button" id="flash-button" class="primary" data-serial data-build>选择设备并刷写</button>
-          <a class="button" href="./Olafi-K10-Pro-test.zip" download>下载测试整包</a>
+          <a class="button" id="download-bundle" href="./Olafi-K10-Pro-test.zip" download>下载测试整包</a>
         </div>
       </section>
-      <section class="card">
+      <section class="card" id="resources">
         <h2>安装中文字库和功能</h2>
-        <p>刷完固件后正常开机，安装本版拼音资源和「Olafi 短信」。输入 2–9 即可预览候选字，按 MENU 后用左右键切换同码拼音。短信、MDC1200、多普勒和短波收音机默认勾选。</p>
-        <button type="button" class="primary" id="install" data-serial data-build>安装资源与所选 App</button>
+        <p>让手台正常开机并连接 USB。网页按机内固件版本匹配字库，相同内容自动跳过。只补字库可点「检查并更新字库」。也要更新短信等应用，可一起安装。</p>
+        <div class="buttons">
+          <button type="button" class="primary" id="font-only" data-serial data-build>检查并更新字库</button>
+          <button type="button" id="install" data-serial data-build>安装资源与所选 App</button>
+        </div>
       </section>
       <section class="card">
         <h2>管理已装 App</h2>
         <p>机身长按 6（WX），或进入「MENU → 应用 → 应用列表」。这里可以读取已装 App，也可安装自己的 K10 Pro FAP1 文件。</p>
         <div class="buttons">
+          <button type="button" id="apps-only" data-serial data-build>仅安装所选 App</button>
           <button type="button" id="list-installed" data-serial>读取设备</button>
           <label class="button file-button">添加本地 App<input type="file" id="local-apps" accept=".app" multiple></label>
         </div>

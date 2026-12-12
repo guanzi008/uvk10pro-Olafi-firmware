@@ -79,6 +79,48 @@ def artifact(path, output):
             "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
 
 
+def archive_release(source, site):
+    """Pin one release by manifest digest; old tabs can still fetch its exact files."""
+    raw = (source / "manifest.json").read_bytes()
+    manifest = json.loads(raw)
+    digest = hashlib.sha256(raw).hexdigest()
+    folder = site / "releases" / digest
+    index = site / "releases.json"
+    versions = json.loads(index.read_text()) if index.exists() else {}
+    version = manifest["version"]
+    previous = versions.get(version)
+    if previous and previous != digest:
+        older = json.loads((site / "releases" / previous / "manifest.json").read_bytes())
+        def resources(build):
+            return build["lcd"]["sha256"], {app["id"]: app["sha256"] for app in build["apps"]}
+        if resources(older) != resources(manifest):
+            raise ValueError(f"{version} already identifies a different resource set on the radio")
+
+    items = [manifest["firmware"], manifest["lcd"], *manifest["apps"]]
+    for item in items:
+        name = Path(item["file"])
+        if name.is_absolute() or ".." in name.parts:
+            raise ValueError(f"Invalid artifact path: {name}")
+        data = (source / name).read_bytes()
+        if len(data) != item["bytes"] or hashlib.sha256(data).hexdigest() != item["sha256"]:
+            raise ValueError(f"Release checksum mismatch: {name}")
+        target = folder / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+    (folder / "manifest.json").write_bytes(raw)
+    bundle = "Olafi-K10-Pro-test.zip"
+    with ZipFile(source / bundle) as zipped:
+        if zipped.read("manifest.json") != raw:
+            raise ValueError("Offline bundle has a different manifest")
+        for item in items:
+            if hashlib.sha256(zipped.read(item["file"])).hexdigest() != item["sha256"]:
+                raise ValueError("Offline bundle checksum mismatch: " + item["file"])
+    if not (folder / bundle).exists():
+        shutil.copyfile(source / bundle, folder / bundle)
+    versions[version] = digest
+    index.write_text(json.dumps(versions, indent=2, sort_keys=True) + "\n")
+
+
 def package(output, screenshot):
     result = json.loads((BUILD / "apps.json").read_text())
     output.mkdir(exist_ok=True, parents=True)
@@ -120,6 +162,7 @@ def package(output, screenshot):
                 file = app.parent / name
                 if file.is_file():
                     zipfile.write(file, f"attribution/{app.parent.name}/{name}")
+    archive_release(output, output)
     print(f"{output / 'Olafi-K10-Pro-test.zip'}")
 
 

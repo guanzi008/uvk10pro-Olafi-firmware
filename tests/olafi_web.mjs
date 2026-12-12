@@ -1,3 +1,5 @@
+import {releaseFile, releaseForRadio} from '../web/releases.js';
+import {sha} from '../web/backup.js';
 import {supportsRuntime} from '../web/radio.js';
 import assert from 'node:assert/strict';
 import {readFileSync,writeFileSync} from 'node:fs';
@@ -38,19 +40,50 @@ assert.deepEqual(readLosehuCatalogue(image,{lat:0,lon:0}),makeCatalogue('SAMPLE 
 if (process.argv[4]) writeFileSync(process.argv[4],configured);
 
 const data = Uint8Array.from(readFileSync(process.argv[2]));
+// A tab opened on the recovery build must still resolve the connected
+// radio's assets even after the site's unversioned filenames are replaced.
+{
+  const releases = {}, files = new Map();
+  const origin = 'https://studio.test/radio/';
+  for (const version of ['v0.2.5-dev', 'v0.2.6-dev']) {
+    const lcd = new TextEncoder().encode(version);
+    const manifest = new TextEncoder().encode(JSON.stringify({version,
+      lcd: {file: 'OlafiLCD.bin', bytes: lcd.length, sha256: await sha(lcd)}}));
+    const digest = await sha(manifest);
+    releases[version] = digest;
+    files.set(origin + 'releases/' + digest + '/manifest.json', manifest);
+    files.set(origin + 'releases/' + digest + '/OlafiLCD.bin', lcd);
+  }
+  const originalFetch = globalThis.fetch;
+  globalThis.document = {baseURI: origin};
+  globalThis.fetch = async url => new Response(files.get(url.href), {status: files.has(url.href) ? 200 : 404});
+  try {
+    const build = await releaseForRadio('Olafi v0.2.6', releases);
+    assert.equal(new TextDecoder().decode(await releaseFile(build, build.lcd)), 'v0.2.6-dev');
+    files.set(new URL(build.lcd.file, build.base).href, new TextEncoder().encode('v0.2.5-dev'));
+    await assert.rejects(releaseFile(build, build.lcd), /下载校验失败/);
+    await assert.rejects(releaseForRadio('Olafi v8.8.8', releases), /匹配/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    delete globalThis.document;
+  }
+}
 const base = 0x102000;
 const memory = new Uint8Array(33 * 4096).fill(255);
 let writes = 0;
+const erases = [];
 const radio = {
   async readPhysical(address, size) { return memory.slice(address - base, address - base + size); },
   async writeResource(address, src) {
     writes++;
     if (src) {
       const i = address - base;
-      for (let j = 0; j < src.length; j++) assert.equal(src[j] & memory[i+j], src[j]);
+      // The header command preserves the whole sector across zero-to-one transitions.
+      if (i >= 16) for (let j = 0; j < src.length; j++) assert.equal(src[j] & memory[i+j], src[j]);
       memory.set(src, i);
     } else {
       assert.equal(address % 4096, 0);
+      erases.push(address - base);
       memory.fill(255, address - base, address - base + 4096);
     }
   },
@@ -81,6 +114,20 @@ assert.deepEqual(memory.slice(0, data.length), data);
 writes = 0;
 await writeLCD(radio, data, progress);
 assert.equal(writes, 0);
+
+// One damaged data sector must not cause the entire font to be rewritten.
+memory[8192 + 720] ^= 1;
+erases.length = 0;
+assert.equal(await writeLCD(radio, data, progress), true);
+assert.deepEqual(erases, [8192]);
+assert.deepEqual(memory.slice(0, data.length), data);
+writes = 0;
+assert.equal(await writeLCD(radio, data, progress), false);
+assert.equal(writes, 0);
+// Disconnect after the final sector-zero erase, before the header ACK.
+memory.fill(255, 0, 4096);
+await writeLCD(radio, data, progress);
+assert.deepEqual(memory.slice(0, data.length), data);
 
 assert.equal(crc32(new TextEncoder().encode('123456789')), 0xcbf43926);
 assert.deepEqual([...encodeText('中A', 4)], [0xd6, 0xd0, 65, 0]);
