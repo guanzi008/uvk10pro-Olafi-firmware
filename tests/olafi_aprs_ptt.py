@@ -110,11 +110,47 @@ def check(elf):
     r.call("RADIO_InitInfo", b, 1000, 43880000)
     # Unique synthetic PA drive values per band and L/M/H row. Check the
     # transmitted register at normal PTT and side-B PTT, without assuming watts.
-    power_offset, = layout(elf.parent, ["offsetof(VFO_Info_t, OUTPUT_POWER)"])
-    for band in range(7):
+    power_offset, drive_offset, tx_freq = layout(elf.parent, [
+        "offsetof(VFO_Info_t, OUTPUT_POWER)", "offsetof(VFO_Info_t, TXP_CalculatedSetting)",
+        "offsetof(VFO_Info_t, freq_config_TX.Frequency)"])
+    bands = list(struct.iter_unpack("<II", r.cpu.mem_read(r.sym["frequencyBandTable"], 7 * 8)))
+    def expected(points, bounds, freq):
+        low, high = bounds
+        mid = (low + high) // 2
+        if freq <= low: return points[0]
+        if freq >= high: return points[2]
+        start, end, left, right = ((points[0], points[1], low, mid) if freq <= mid
+                                   else (points[1], points[2], mid, high))
+        change = abs(end - start) * (freq - left) // (right - left)
+        return start + (change if end >= start else -change)
+
+    # Keep RX fixed on A. Sweep the independent TX frequency and read the
+    # computed PA byte from the release image for each actual band boundary.
+    for band, bounds in enumerate(bands):
+        low, high = bounds
+        mid = (low + high) // 2
+        freqs = [low, low+1, (low+mid)//2, mid-1, mid, mid+1, (mid+high)//2, high-1]
+        if band == 0: freqs.append(low-1)
+        if band == len(bands)-1: freqs.extend((high, high+1))
+        for power, setting in enumerate((1, 6, 7)):
+            offset = 0x200a8 + band*16 + power*3
+            for points in ((60, 80, 100), (130, 90, 50), (72, 72, 72), (0, 255, 0), (255, 0, 255)):
+                r.nor[offset:offset+3] = bytes(points)
+                store(a + power_offset, setting)
+                for freq in freqs:
+                    r.cpu.mem_write(a + tx_freq, struct.pack("<I", freq))
+                    r.call("RADIO_ConfigureSquelchAndOutputPower", a)
+                    actual = r.cpu.mem_read(a + drive_offset, 1)[0]
+                    assert actual == expected(points, bounds, freq), (band, power, freq, points, actual)
+
+    def row(band, power):
+        base = 20 + band * 10 + power * 30
+        return (base, base+16, base+8)
+    for band in range(len(bands)):
         for power in range(3):
             offset = 0x200a8 + band*16 + power*3
-            r.nor[offset:offset+3] = bytes([20 + band*10 + power])*3
+            r.nor[offset:offset+3] = bytes(row(band, power))
+    r.cpu.mem_write(a + tx_freq, struct.pack("<I", 14550000))
     store(a + power_offset, 6)  # A fixed medium
     store(b + power_offset, 0)  # B follows the shared user preset
     r.call("RADIO_ConfigureSquelchAndOutputPower", a)
@@ -128,7 +164,7 @@ def check(elf):
         assert frequency() == 14550000
         ticks(side)
         assert r.byte("gCurrentFunction") == 1 and frequency() == 43880000, side
-        assert regs[0x36] >> 8 == 20 + 5*10 + side-1
+        assert regs[0x36] >> 8 == expected(row(5, side-1), bands[5], 43880000)
         assert pointer("gCurrentVfo") == b and r.cpu.mem_read(ee + tx_sel, 1)[0] == 0
         assert regs[0x30] & 4 and not regs[0x50] & 0x8000
         ticks(side, main=True)  # overlapping main press cannot take over
@@ -143,7 +179,7 @@ def check(elf):
     put("gSetting_set_ptt_session", 0, "<B")
     ticks(main=True)
     assert r.byte("gCurrentFunction") == 1 and frequency() == 14550000
-    assert regs[0x36] >> 8 == 20 + 2*10 + 1
+    assert regs[0x36] >> 8 == expected(row(2, 1), bands[2], 14550000)
     ticks(2, main=True)
     ticks(2)
     assert r.byte("gCurrentFunction") != 1
@@ -184,6 +220,7 @@ def check(elf):
         ticks()
         store(addr, 0)
         regs[0x0c] = 0
+    print("PA interpolation passed on all seven bands, three levels, both slopes, flat and byte extrema")
     print("Three B PTT bindings, one-push, competing PTT, dual watch, RX restoration and TX restrictions passed")
     print("Real timed AFSK -> FM standby -> voice PTT -> packet RX passed on VHF and UHF")
 

@@ -132,7 +132,8 @@ if(ENABLE_OLAFI)
     target_sources(${EXE_NAME} PRIVATE App/olafi_float.c)
     set_source_files_properties(App/olafi_float.c PROPERTIES COMPILE_OPTIONS "-fno-lto")
     target_compile_options(${EXE_NAME} PRIVATE -Oz)
-    target_link_options(${EXE_NAME} PRIVATE -Oz -flto-partition=one -Wl,--sort-section=alignment)
+    # LTO pointer analysis reduces the Olafi image on the 120 KiB target.
+    target_link_options(${EXE_NAME} PRIVATE -Oz -fipa-pta -flto-partition=one -Wl,--sort-section=alignment)
     set(lcd_header "${CMAKE_CURRENT_BINARY_DIR}/olafi_lcd.h")
     set(lcd_pack "${CMAKE_CURRENT_BINARY_DIR}/OlafiLCD.bin")
     add_custom_command(OUTPUT "${lcd_header}" "${lcd_pack}"

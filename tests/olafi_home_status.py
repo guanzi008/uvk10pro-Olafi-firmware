@@ -181,10 +181,64 @@ def check(build):
         expected = bytearray(r.frame())
         start = (1 + 4*v)*128
         expected[start:start+384] = uplink[start:start+384]
+        # Offset polarity appears in the third row for the split VFO.
+        cpu.mem_write(ee+mode_offset, bytes([freq]))
+        r.call("UI_DisplayMain")
+        expected[start+256:start+384] = r.frame()[start+256:start+384]
+        cpu.mem_write(ee+mode_offset, bytes([name_freq]))
         cpu.mem_write(r.sym["gCurrentVfo"], struct.pack("<I", addr))
         r.set_byte("gCurrentFunction", 1)
         r.call("UI_DisplayMain")
         active_check(r.frame(), v, "olafi_SEND", expected, (0, 1))
+
+    # Compare the actual tiny-font pixels, including the blank spacing and the
+    # complete right edge, with both VFOs visible. Drive RX and TX separately.
+    rx_cfg, tx_cfg, typ, idx, p_rx, p_tx, rev, vfo_first = layout(build, [
+        "offsetof(VFO_Info_t, freq_config_RX)", "offsetof(VFO_Info_t, freq_config_TX)",
+        "offsetof(FREQ_Config_t, CodeType)", "offsetof(FREQ_Config_t, Code)",
+        "offsetof(VFO_Info_t, pRX)", "offsetof(VFO_Info_t, pTX)", "offsetof(VFO_Info_t, FrequencyReverse)",
+        "FREQ_CHANNEL_FIRST"])
+    font = r.sym["gOlafiTiny"]
+    def row_pixels(v, text):
+        expected = bytearray(96)
+        for i, c in enumerate(text):
+            glyph = cpu.mem_read(font + (ord(c)-32)*3, 3)
+            expected[4*i:4*i+3] = glyph
+        start = (3+v*4)*128+32
+        assert r.frame()[start:start+96] == expected, (v, text, r.frame()[start:start+96].hex())
+    def tone(addr, kind, number):
+        cpu.mem_write(addr+typ, bytes([kind]))
+        cpu.mem_write(addr+idx, bytes([number]))
+    r.set_byte("gCurrentFunction", 0)
+    for v in (0, 1):
+        addr = ee+vfo+size*v
+        r.call("RADIO_InitInfo", addr, vfo_first+2, 14550000)
+        cpu.mem_write(ee+channel+2*v, struct.pack("<H", vfo_first + 2))
+    a, b = ee+vfo, ee+vfo+size
+    cpu.mem_write(a+tx_cfg, struct.pack("<I", 14610000))
+    tone(a+tx_cfg, 1, 12)
+    tone(b+rx_cfg, 2, 0)
+    tone(b+tx_cfg, 3, 0)
+    cpu.mem_write(b+tx_cfg, struct.pack("<I", 14490000))
+    r.call("UI_DisplayMain")
+    row_pixels(0, "FM LW+  T100.0")
+    row_pixels(1, "FM LW-  R023N T023I")
+    png(figures/"olafi-vfo-indicators.png", r.frame())
+    cpu.mem_write(b+rev, bytes([1]))
+    cpu.mem_write(b+p_rx, struct.pack("<I", b+tx_cfg))
+    cpu.mem_write(b+p_tx, struct.pack("<I", b+rx_cfg))
+    r.call("UI_DisplayMain")
+    row_pixels(1, "FM LW+R R023I T023N")
+    # Longest CTCSS values and removal of both settings on a simplex VFO.
+    tone(a+rx_cfg, 1, 49)
+    tone(a+tx_cfg, 1, 49)
+    r.call("UI_DisplayMain")
+    row_pixels(0, "FM LW+  R254.1 T254.1")
+    tone(a+rx_cfg, 0, 0)
+    tone(a+tx_cfg, 0, 0)
+    cpu.mem_write(a+tx_cfg, struct.pack("<I", 14550000))
+    r.call("UI_DisplayMain")
+    row_pixels(0, "FM LW  ")
 
     def menu(cat, item):
         r.set_byte("gMenuLevel", 1)
@@ -245,8 +299,8 @@ def check(build):
     menu(cat_gps, position)
     state = 0
     r.hook("K10_GPS_State", lambda *_: cpu.reg_write(REGS[0], state))
-    for state, label in enumerate(("已关闭", "启动中", "搜星中", "已定位")): expect(label)
-    print("ARM: installed Apps and GPS previews, contoured RX/TX digits in all channel display modes, 13 Mooi segments, L/M/H fixed and inherited TX lengths, independent MIC and interleaved redraws passed")
+    for state, label in enumerate(("已关闭", "启动中", "搜星中")): expect(label)
+    print("ARM: installed Apps and GPS previews, contoured RX/TX digits in all channel display modes, independent RX/TX tones, shift and reverse on both VFOs, 13 Mooi segments, L/M/H fixed and inherited TX lengths, independent MIC and interleaved redraws passed")
 
 
 if __name__ == "__main__":

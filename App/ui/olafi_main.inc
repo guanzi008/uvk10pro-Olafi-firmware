@@ -30,13 +30,25 @@ static void olafi_highlight_frequency(unsigned page, bool tall)
     }
 }
 
+static void olafi_append_tone(char *text, char side, const FREQ_Config_t *config)
+{
+    if (config->CodeType == CODE_TYPE_CONTINUOUS_TONE && config->Code < ARRAY_SIZE(CTCSS_Options)) {
+        unsigned hz10 = CTCSS_Options[config->Code];
+        sprintf(text, " %c%u.%u", side, hz10 / 10, hz10 % 10);
+    } else if ((config->CodeType == CODE_TYPE_DIGITAL || config->CodeType == CODE_TYPE_REVERSE_DIGITAL) &&
+               config->Code < DCS_OPTION_COUNT) {
+        sprintf(text, " %c%03o%c", side, DCS_GetOption(config->Code),
+                config->CodeType == CODE_TYPE_DIGITAL ? 'N' : 'I');
+    }
+}
+
 static void olafi_draw_vfo(unsigned v, uint8_t line, bool selected, bool active)
 {
     const VFO_Info_t *vfo = &gEeprom.VfoInfo[v];
     const uint16_t channel = gEeprom.ScreenChannel[v];
     const bool memory = IS_MR_CHANNEL(channel);
     const bool transmit = active && gCurrentFunction == FUNCTION_TRANSMIT;
-    char text[22];
+    char text[25];
     memcpy(gFrameBuffer[line] + 1, selected ? olafi_VFO_Default : olafi_VFO_NotDefault,
            sizeof(olafi_VFO_Default));
     if (active)
@@ -96,11 +108,12 @@ static void olafi_draw_vfo(unsigned v, uint8_t line, bool selected, bool active)
 
     const char *mod = vfo->Modulation == MODULATION_FM ? "FM" :
                       vfo->Modulation == MODULATION_AM ? "AM" : "USB";
-    const char *code = vfo->pRX->CodeType == CODE_TYPE_CONTINUOUS_TONE ? "CT" :
-                       vfo->pRX->CodeType != CODE_TYPE_OFF ? "DCS" : "";
-    sprintf(text, "%s %c%c%c %s", mod, "LMH"[RADIO_K10PowerLevel(vfo->OUTPUT_POWER)],
+    const uint32_t rx = vfo->pRX->Frequency, tx = vfo->pTX->Frequency;
+    sprintf(text, "%s %c%c%c%c", mod, "LMH"[RADIO_K10PowerLevel(vfo->OUTPUT_POWER)],
             vfo->CHANNEL_BANDWIDTH == BANDWIDTH_WIDE ? 'W' : 'N',
-            vfo->FrequencyReverse ? 'R' : ' ', code);
+            tx > rx ? '+' : tx < rx ? '-' : ' ', vfo->FrequencyReverse ? 'R' : ' ');
+    olafi_append_tone(text + strlen(text), 'R', vfo->pRX);
+    olafi_append_tone(text + strlen(text), 'T', vfo->pTX);
     GUI_DisplaySmallest(text, 32, (line + 2u) * 8u, false, true);
 }
 

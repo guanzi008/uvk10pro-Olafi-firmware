@@ -96,7 +96,7 @@ def layout(build, fields=None):
               "offsetof(VFO_Info_t, CHANNEL_SAVE)", "KEY_K10_VM", "offsetof(VFO_Info_t, StepFrequency)",
               "offsetof(VFO_Info_t, Band)", "GPIOA_BASE", "GPIOB_BASE", "offsetof(GPIO_TypeDef, BSRR)",
               "offsetof(GPIO_TypeDef, BRR)"]
-    src = '#include "py32f0xx.h"\n#include <stddef.h>\n#include "settings.h"\n#include "ui/menu.h"\n#include "driver/keyboard.h"\n'
+    src = '#include "py32f0xx.h"\n#include <stddef.h>\n#include "misc.h"\n#include "settings.h"\n#include "ui/menu.h"\n#include "driver/keyboard.h"\n'
     src += 'const unsigned vals[] __attribute__((section(".layout"))) = {' + ','.join(fields) + '};'
     with tempfile.TemporaryDirectory() as d:
         obj = Path(d) / "layout.o"
@@ -285,6 +285,11 @@ def check(path):
         r.cpu.mem_write(SCRATCH, lat+b"\0"+lon+b"\0")
         return r.call("K10_GPS_ParseAprs", SCRATCH, SCRATCH+len(lat)+1, SCRATCH+32, SCRATCH+36)
     assert gps(b"3100.01N", b"12100.02E")
+    assert struct.unpack("<ii", r.cpu.mem_read(SCRATCH + 32, 8)) == (31000166, 121000333)
+    assert gps(b"9000.00S", b"18000.00W")
+    assert struct.unpack("<ii", r.cpu.mem_read(SCRATCH + 32, 8)) == (-90000000, -180000000)
+    assert not gps(b"0000.00N", b"18000.01E")
+    assert not gps(b"0000.00N", b"01059.99N")
     assert not gps(b"9000.01N", b"12100.02E")
     assert not gps(b"3161.00N", b"12100.02E")
     assert not gps(b"3X00.01N", b"12100.02E")

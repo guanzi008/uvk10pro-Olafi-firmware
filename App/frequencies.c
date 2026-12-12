@@ -132,15 +132,29 @@ uint8_t FREQUENCY_CalculateOutputPower(uint8_t TxpLow, uint8_t TxpMid, uint8_t T
     if (UpperLimit <= Frequency)
         return TxpHigh;
 
-    if (Frequency <= Middle)
-    {
-        TxpMid += ((TxpMid - TxpLow) * (Frequency - LowerLimit)) / (Middle - LowerLimit);
-        return TxpMid;
+    if (Frequency > Middle) {
+        LowerLimit = Middle;
+        Middle = UpperLimit;
+        TxpLow = TxpMid;
+        TxpMid = TxpHigh;
     }
 
-    TxpMid += ((TxpHigh - TxpMid) * (Frequency - Middle)) / (UpperLimit - Middle);
-
-    return TxpMid;
+    // Accumulate distance/span once per calibration step. The byte-sized
+    // slope bounds this loop and avoids overflowing a 32-bit product on wide bands.
+    const uint32_t distance = (uint32_t)Frequency - (uint32_t)LowerLimit;
+    const uint32_t remaining = (uint32_t)Middle - (uint32_t)Frequency;
+    const int direction = TxpMid >= TxpLow ? 1 : -1;
+    int result = TxpLow;
+    uint32_t remainder = 0;
+    for (int step = TxpLow; step != TxpMid; step += direction) {
+        if (remainder >= remaining) {
+            remainder -= remaining;
+            result += direction;
+        } else {
+            remainder += distance;
+        }
+    }
+    return result;
 }
 
 

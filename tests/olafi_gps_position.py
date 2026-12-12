@@ -5,7 +5,8 @@ from pathlib import Path
 import struct
 import sys
 
-from k10_panel_elf import REGS, SCRATCH
+from unicorn import UC_HOOK_CODE
+from k10_panel_elf import REGS, SCRATCH, layout
 from olafi_lcd import OlafiDisplay, RESOURCE, png
 
 
@@ -86,11 +87,43 @@ def check(build):
                 gga.replace(",W,", ",X,"), gga.replace(".12345", ".12Z45")):
         nmea(bad)
         assert not position()
+    gps_cat, pos_item = layout(build, ["CAT_K10", "MENU_K10_POSITION"])
+    r.set_byte("gMenuLevel", 1)
+    r.set_byte("gMenuCategory", gps_cat)
+    r.call("UI_MENU_BuildView")
+    r.set_byte("gMenuCursor", r.call("UI_MENU_GetViewPos", pos_item))
+    assert r.call("UI_MENU_GetCurrentMenuId") == pos_item
+    r.call("MENU_ShowCurrentSetting")
+    rendered = {}
+    def capture(cpu, addr, size, _):
+        if cpu.reg_read(REGS[1]) >= 50:
+            raw = bytes(cpu.mem_read(cpu.reg_read(REGS[0]), 40)).split(bytes(1))[0]
+            rendered[raw.decode("gb2312")] = cpu.reg_read(REGS[3])
+    draw = r.sym["ZH_Draw"] & ~1
+    r.cpu.hook_add(UC_HOOK_CODE, capture, begin=draw, end=draw)
+    def preview(*lines):
+        rendered.clear()
+        r.call("UI_DisplayMenu")
+        assert all(line in rendered for line in lines), (lines, rendered)
+        if len(lines) == 2:
+            assert rendered[lines[0]] < rendered[lines[1]]
+            assert "已定位" not in rendered
+        else:
+            assert not any(text.endswith(("N", "S", "W", "E")) for text in rendered)
+
     tick(625)
     r.set_byte("gScreenToDisplay", 1)  # DISPLAY_MENU, showing GPS status
     r.set_byte("gUpdateDisplay", 0)
     nmea(gga)
     assert r.byte("gUpdateDisplay")
+    preview("3823.12N", "10454.56W")
+    png(screens / "olafi-position-menu.png", r.frame())
+    # A new position arrives while the user stays on this item and keeps a fix.
+    r.set_byte("gUpdateDisplay", 0)
+    nmea(gga.replace("3823.12345,N,10454.56789,W", "3456.78900,S,01823.45678,E"))
+    assert r.byte("gUpdateDisplay")
+    preview("3456.78S", "01823.45E")
+    nmea(gga)
     r.set_byte("gScreenToDisplay", 0)
     loc = b"3823.12N\x0010454.56W\0"
     assert position() == loc and r.call("K10_GPS_State") == 3
@@ -126,6 +159,12 @@ def check(build):
     assert len(r.writes) == 2 and r.nor[address + 9:address + 28] == position()
     stored = bytes(r.nor[address:address + 36])
     tick(now + 1500)
+    r.set_byte("gScreenToDisplay", 1)
+    r.set_byte("gUpdateDisplay", 0)
+    r.call(service)
+    assert r.byte("gUpdateDisplay")
+    preview("搜星中")
+    r.set_byte("gScreenToDisplay", 0)
     panel(6, 19)
     assert not position() and r.nor[address:address + 36] == stored and len(r.writes) == 2
     nmea(gga)
@@ -137,6 +176,7 @@ def check(build):
     r.set_byte("gSetting_k10_gps", 1)
     r.call(service)
     assert not r.byte("firstFixSeen") and not position() and len(writes) == 1
+    print("Position menu acquired, refreshed and expired coordinates through UART in both hemispheres")
     print("GGA-first/RMC, invalid/expired fixes, first-fix timer, six-key save, manual edit, "
           "cancel, flash reload, DMA wrap and GPS power cycle passed")
 

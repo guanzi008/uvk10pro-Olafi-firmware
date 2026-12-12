@@ -132,7 +132,7 @@ def package(output, screenshot):
             shutil.copyfile(path, output / path.name)
     shutil.copyfile(screenshot, output / "olafi-screen.png")
     for name in ("olafi-categories.png", "olafi-aprs-timer.png", "olafi-aprs-position.png",
-                 "olafi-receive.png", "olafi-transmit.png", "olafi-gps-details.png", "olafi-ime-readings.png", "olafi-spectrum.png", "olafi-fm.png", "olafi-satellite.png"):
+                 "olafi-receive.png", "olafi-transmit.png", "olafi-vfo-indicators.png", "olafi-position-menu.png", "olafi-gps-details.png", "olafi-ime-readings.png", "olafi-spectrum.png", "olafi-fm.png", "olafi-satellite.png"):
         shutil.copyfile(screenshot.parent / name, output / name)
     image = BUILD / "f4hwn.k10.bin"
     sp, reset = struct.unpack("<II", image.read_bytes()[:8])

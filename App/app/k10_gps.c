@@ -23,6 +23,9 @@
 #include "scheduler.h"
 #include "ui/helper.h"
 #include "ui/ui.h"
+#ifdef ENABLE_OLAFI
+#include "ui/menu.h"
+#endif
 #include "py32f071_ll_dma.h"
 
 #define GPS_DMA_CHANNEL LL_DMA_CHANNEL_2   /* same channel as driver/uart.c */
@@ -143,6 +146,10 @@ static void parse_line(void)
         field(9, gGps.alt, sizeof(gGps.alt));
     }
     gGps.sentences++;
+#ifdef ENABLE_OLAFI
+    if (reportedFix && gScreenToDisplay == DISPLAY_MENU && UI_MENU_GetCurrentMenuId() == MENU_K10_POSITION)
+        gUpdateDisplay = true;
+#endif
 }
 
 static void feed(uint8_t c)
@@ -188,9 +195,9 @@ static void draw(void)
         ZH_Draw(gSetting_k10_gps ? LCD_STR("* GPS OFF   EXIT", "*关闭定位  EXIT") : LCD_STR("* GPS ON   EXIT", "*开启定位  EXIT"), 0, 127, 44, 6);
     } else {
         ZH_Draw(fix ? LCD_STR("GPS fix", "已定位") : LCD_STR("No GPS fix", "未定位"), 0, 127, 0, 6);
-        sprintf(s, LCD_STR("Lat  %s", "纬度  %s"), fix && gGps.lat[0] ? gGps.lat : "-");
+        sprintf(s, LCD_STR("Lat  %s", "纬度  %s"), fix ? gGps.lat : "-");
         ZH_Draw(s, 2, 0, 14, 6);
-        sprintf(s, LCD_STR("Lon  %s", "经度  %s"), fix && gGps.lon[0] ? gGps.lon : "-");
+        sprintf(s, LCD_STR("Lon  %s", "经度  %s"), fix ? gGps.lon : "-");
         ZH_Draw(s, 2, 0, 28, 6);
         sprintf(s, LCD_STR("Alt %sm", "海拔 %sm"), gGps.alt[0] ? gGps.alt : "-");
         ZH_Draw(s, 2, 0, 43, 6);
@@ -284,23 +291,42 @@ bool K10_GPS_Pos(int32_t *lat_ude, int32_t *lon_ude)
     return K10_GPS_ParseAprs(la, lo, lat_ude, lon_ude);
 }
 
-/* "ddmm.mmN" / "dddmm.mmE" -> microdegrees */
+/* Parse one APRS coordinate. Keep the fixed-width degrees and minutes
+ * separate so the integer calculation also fits at 180 degrees. */
+static bool parse_aprs_coordinate(const char *s, unsigned degree_digits, int32_t *value)
+{
+    unsigned degrees = 0, minutes = 0;
+    for (unsigned i = 0; i < degree_digits; ++i) {
+        unsigned digit = (unsigned)(*s++ - '0');
+        if (digit > 9) return false;
+        degrees = 10 * degrees + digit;
+    }
+    for (unsigned i = 0; i < 5; ++i) {
+        char c = *s++;
+        if (i == 2) {
+            if (c != '.') return false;
+        } else {
+            unsigned digit = (unsigned)(c - '0');
+            if (digit > 9) return false;
+            minutes = 10 * minutes + digit;
+        }
+    }
+    bool latitude = degree_digits == 2;
+    unsigned limit = latitude ? 90 : 180;
+    if (minutes >= 6000 || degrees > limit || (degrees == limit && minutes)) return false;
+    int32_t magnitude = degrees * 1000000 + minutes * 10000 / 60;
+    if (*s == (latitude ? 'N' : 'E')) *value = magnitude;
+    else if (*s == (latitude ? 'S' : 'W')) *value = -magnitude;
+    else return false;
+    return true;
+}
+
 bool K10_GPS_ParseAprs(const char *la, const char *lo, int32_t *lat_ude, int32_t *lon_ude)
 {
-    if (la[4] != '.' || lo[5] != '.' || (la[7] != 'N' && la[7] != 'S') || (lo[8] != 'E' && lo[8] != 'W'))
+    int32_t latitude;
+    if (!parse_aprs_coordinate(la, 2, &latitude) || !parse_aprs_coordinate(lo, 3, lon_ude))
         return false;
-    for (unsigned i = 0; i < 8; i++) {
-        if (i < 7 && i != 4 && (la[i] < '0' || la[i] > '9')) return false;
-        if (i != 5 && (lo[i] < '0' || lo[i] > '9')) return false;
-    }
-    if (la[2] > '5' || lo[3] > '5') return false;
-    #define D(c) ((c) - '0')
-    int32_t a = (D(la[0]) * 10 + D(la[1])) * 1000000 + ((D(la[2]) * 1000 + D(la[3]) * 100 + D(la[5]) * 10 + D(la[6])) * 10000) / 60;
-    int32_t b = (D(lo[0]) * 100 + D(lo[1]) * 10 + D(lo[2])) * 1000000 + ((D(lo[3]) * 1000 + D(lo[4]) * 100 + D(lo[6]) * 10 + D(lo[7])) * 10000) / 60;
-    #undef D
-    if (a > 90000000 || b > 180000000) return false;
-    *lat_ude = la[7] == 'S' ? -a : a;
-    *lon_ude = lo[8] == 'W' ? -b : b;
+    *lat_ude = latitude;
     return true;
 }
 

@@ -1935,9 +1935,13 @@ void UI_DisplayMenu(void)
         case MENU_K10_POSITION:
 #ifdef ENABLE_OLAFI
         {
-            static const char *const en[] = {"GPS off", "Starting", "Searching", "GPS fix"};
-            static const char *const zh[] = {"已关闭", "启动中", "搜星中", "已定位"};
-            strcpy(String, LCD_STR(en, zh)[K10_GPS_State()]);
+            static const char *const en[] = {"GPS off", "Starting", "Searching"};
+            static const char *const zh[] = {"已关闭", "启动中", "搜星中"};
+            const K10_GpsState state = K10_GPS_State();
+            if (state == GPS_LOCKED && K10_GPS_AprsPos(String, String + 9))
+                String[8] = '\n';  // ddmm.mmN on the first line, dddmm.mmE on the second
+            else
+                strcpy(String, LCD_STR(en, zh)[state == GPS_LOCKED ? GPS_SEARCHING : state]);
             break;
         }
 #endif
