@@ -3,6 +3,21 @@
 #include "ui/olafi_vfo_icons.inc"
 #include "app/k10_aprs.h"
 
+/* Apply reverse video to the printed frequency, with a one-pixel margin.
+ * The two small trailing digits exist only on the lower LCD page. */
+static void olafi_highlight_frequency_page(unsigned page)
+{
+    uint8_t *pixels = gFrameBuffer[page];
+    unsigned left = 32, right = LCD_WIDTH;
+    while (left < right && !pixels[left]) ++left;
+    if (left == right) return;
+    while (!pixels[right - 1]) --right;
+
+    if (right < LCD_WIDTH) ++right;
+    for (unsigned x = left - 1; x < right; ++x)
+        pixels[x] ^= 0xff;
+}
+
 static void olafi_draw_vfo(unsigned v, uint8_t line, bool selected, bool active)
 {
     const VFO_Info_t *vfo = &gEeprom.VfoInfo[v];
@@ -52,6 +67,7 @@ static void olafi_draw_vfo(unsigned v, uint8_t line, bool selected, bool active)
         if (gEeprom.CHANNEL_DISPLAY_MODE == MDF_NAME_FREQ) {
             sprintf(text, "%u.%05u", f / 100000u, f % 100000u);
             UI_PrintStringSmallNormal(text, 32, 127, line + 2u);
+            if (active) olafi_highlight_frequency_page(line + 2u);
             return;
         }
     } else {
@@ -62,6 +78,10 @@ static void olafi_draw_vfo(unsigned v, uint8_t line, bool selected, bool active)
             UI_DisplayFrequency(text, 32, line, false);
         } else {
             UI_PrintStringSmallNormal(text, 32, 0, line);
+        }
+        if (active) {
+            olafi_highlight_frequency_page(line);
+            if (f < _1GHz_in_KHz) olafi_highlight_frequency_page(line + 1u);
         }
     }
 
@@ -94,10 +114,6 @@ static void olafi_draw_main(void)
             UI_PrintStringSmallNormal(text, 57, 0, line + 2u);
         } else {
             olafi_draw_vfo(v, line, v == selected, in_use);
-            if (in_use)
-                for (unsigned page = line; page < line + 3; ++page)
-                    for (unsigned x = 0; x < LCD_WIDTH; ++x)
-                        gFrameBuffer[page][x] ^= 0xff;
         }
     }
 

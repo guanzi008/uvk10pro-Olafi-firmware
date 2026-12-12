@@ -34,15 +34,21 @@ def check(build):
     idle = r.frame()
     assert any(idle[:128])
 
-    def active_check(frame, v, marker):
-        # Every pixel of the active row is inverted, including the right edge.
-        # Only its 13-column RX/TX indicator has different content than idle.
-        page = (1 + 4*v)*128
+    def active_check(frame, v, marker, baseline, frequency_pages):
+        # Compare every pixel of both VFOs. Use the idle glyph bounds so the
+        # check also covers leading spaces, centered text and small decimals.
+        top = (1 + 4*v)*128
         other = (1 + 4*(1-v))*128
-        assert frame[other:other+384] == idle[other:other+384]
-        assert frame[page:page+14] == bytes(b ^ 255 for b in idle[page:page+14])
-        assert frame[page+27:page+384] == bytes(b ^ 255 for b in idle[page+27:page+384])
-        assert frame[page+14:page+27] == bytes(b ^ 255 for b in cpu.mem_read(r.sym[marker], 13))
+        assert frame[other:other+384] == baseline[other:other+384]
+        expected = bytearray(baseline[top:top+384])
+        expected[14:27] = cpu.mem_read(r.sym[marker], 13)
+        for page in frequency_pages:
+            start = page*128
+            ink = [x for x in range(32,128) if expected[start+x]]
+            assert ink
+            for x in range(ink[0]-1, min(128, ink[-1]+2)):
+                expected[start+x] ^= 0xff
+        assert frame[top:top+384] == expected, (v, marker, frequency_pages)
 
     middle = 4*128
     figures = build / "screens"
@@ -56,7 +62,7 @@ def check(build):
             cpu.mem_write(r.sym["gK10VfoRssi"]+v*2, struct.pack("<h", dbm))
             r.call("UI_DisplayMain")
             frame = r.frame()
-            active_check(frame, v, "olafi_RECV")
+            active_check(frame, v, "olafi_RECV", idle, (0, 1))
             segment_count = max(0, min(9, (dbm+147)//6)) + max(0, min(4, (dbm+93)//10))
             for i in range(13):
                 start = middle+62+5*i
@@ -80,7 +86,7 @@ def check(build):
         r.call("UI_DisplayMain")
         r.call("UI_DisplayAudioBar")
         full = r.frame()
-        active_check(full, v, "olafi_SEND")
+        active_check(full, v, "olafi_SEND", idle, (0, 1))
         previous = full[middle:middle+128]
         assert any(previous)
         for _ in range(4):
@@ -96,6 +102,53 @@ def check(build):
         r.call("UI_DisplayMain")
         assert r.frame()[:middle] == idle[:middle] and r.frame()[middle+128:] == idle[middle+128:]
     assert flushed == [4]*62  # panel page 0 is the status line
+
+    mode_offset, freq, channel_only, name, name_freq = layout(build, [
+        "offsetof(__typeof__(gEeprom), CHANNEL_DISPLAY_MODE)",
+        "MDF_FREQUENCY", "MDF_CHANNEL", "MDF_NAME", "MDF_NAME_FREQ",
+    ])
+    # Channel-number and name-only views have no numeric RX frequency. Check
+    # that their RX icon works and the name, number and metadata stay legible.
+    for v in (0, 1):
+        chan_name = "应急中继" if v else "中国无线电"
+        r.nor[0x4000+v*16:0x4010+v*16] = chan_name.encode("gb2312").ljust(16, bytes(1))
+        cpu.mem_write(ee+rx, bytes([v]))
+        cpu.mem_write(r.sym["gRxVfo"], struct.pack("<I", ee+vfo+v*size))
+        for mode, tuning, pages in (
+            (name_freq, 14550000, (2,)), (name, 14550000, ()),
+            (channel_only, 14550000, ()), (freq, 2950000, (0,1)),
+            (freq, 120050000, (0,)),
+        ):
+            r.call("RADIO_InitInfo", ee+vfo+v*size, v, tuning)
+            cpu.mem_write(ee+mode_offset, bytes([mode]))
+            r.set_byte("gCurrentFunction", 0)
+            r.call("UI_DisplayMain")
+            baseline = r.frame()
+            r.set_byte("gCurrentFunction", 3)
+            r.call("UI_DisplayMain")
+            active_check(r.frame(), v, "olafi_RECV", baseline, pages)
+
+    # A split memory displays its numeric uplink during PTT, even when its
+    # resting view shows a channel name and a different downlink frequency.
+    tx_frequency, = layout(build, ["offsetof(VFO_Info_t, freq_config_TX.Frequency)"])
+    for v in (0, 1):
+        addr = ee + vfo + v*size
+        r.call("RADIO_InitInfo", addr, v, 14500000)
+        r.set_byte("gCurrentFunction", 0)
+        cpu.mem_write(ee+mode_offset, bytes([freq]))
+        r.call("UI_DisplayMain")
+        uplink = r.frame()
+        r.call("RADIO_InitInfo", addr, v, 43500000)
+        cpu.mem_write(addr+tx_frequency, struct.pack("<I", 14500000))
+        cpu.mem_write(ee+mode_offset, bytes([name_freq]))
+        r.call("UI_DisplayMain")
+        expected = bytearray(r.frame())
+        start = (1 + 4*v)*128
+        expected[start:start+384] = uplink[start:start+384]
+        cpu.mem_write(r.sym["gCurrentVfo"], struct.pack("<I", addr))
+        r.set_byte("gCurrentFunction", 1)
+        r.call("UI_DisplayMain")
+        active_check(r.frame(), v, "olafi_SEND", expected, (0, 1))
 
     def menu(cat, item):
         r.set_byte("gMenuLevel", 1)
@@ -142,7 +195,7 @@ def check(build):
     state = 0
     r.hook("K10_GPS_State", lambda *_: cpu.reg_write(REGS[0], state))
     for state, label in enumerate(("已关闭", "启动中", "搜星中", "已定位")): expect(label)
-    print("ARM: installed Apps and GPS previews, both RX/TX rows, 13 Mooi segments and interleaved TX redraws passed")
+    print("ARM: installed Apps and GPS previews, frequency-only RX/TX highlights in all channel display modes, 13 Mooi segments and interleaved TX redraws passed")
 
 
 if __name__ == "__main__":
