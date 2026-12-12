@@ -68,7 +68,6 @@ static void load_profile(void)
             profile.call[i] = 0;
     int32_t lat, lon;
     if (!K10_GPS_ParseAprs(profile.lat, profile.lon, &lat, &lon)) {
-        /* The Shanghai reference is an editor seed until explicitly saved. */
         profile.saved = 0;
         profile.lat[0] = profile.lon[0] = 0;
     }
@@ -114,6 +113,7 @@ static const char *transmit(const uint8_t *frame, unsigned len)
     }
     BK4819_EnterTxMute();
     BK4819_ToggleGpioOut(BK4819_GPIO1_PIN29_PA_ENABLE, false);
+    BK4819_WriteRegister(BK4819_REG_70, 0);  /* release the AFSK tone generator */
     return NULL; /* Success. The caller owns the periodic deadline. */
 #endif
 }
@@ -150,7 +150,7 @@ static const char *beacon_due(bool in_page)
         now - last_attempt < 500u || !gTxVfo || !gRxVfo || !gCurrentVfo ||
         !profile.call[0] || (K10_APRS_NeedsGPS() && !K10_GPS_HasFix()) ||
         gScanStateDir != SCAN_OFF || gMonitor || gCssBackgroundScan || SCANNER_IsScanning() ||
-        SerialConfigInProgress() || gPttIsPressed ||
+        SerialConfigInProgress() || gPttIsPressed || gFlagPrepareTX ||
 #ifdef ENABLE_DTMF_CALLING
         gSetting_KILLED ||
 #endif
@@ -263,11 +263,33 @@ static __attribute__((noinline)) const char *edit_interval(void)
     }
 }
 
-static const char *edit_position(void)
+static const char *save_position(const char *lat, const char *lon)
+{
+    memcpy(profile.lat, lat, sizeof(profile.lat));
+    memcpy(profile.lon, lon, sizeof(profile.lon));
+    profile.saved = 1;
+    save_profile();
+    return LCD_STR("Position saved", "位置已存");
+}
+
+static const char *save_current_position(void)
 {
     char lat[9], lon[10];
-    strcpy(lat, profile.lat[0] ? profile.lat : "3113.82N");
-    strcpy(lon, profile.lon[0] ? profile.lon : "12128.42E");
+    if (K10_GPS_AprsPos(lat, lon))
+        return save_position(lat, lon);
+    return LCD_STR("No GPS fix", "尚未定位");
+}
+
+static const char *edit_position(void)
+{
+    char lat[9] = "0000.00N", lon[10] = "00000.00E";
+    bool ready = profile.lat[0] != 0;
+    if (ready) {
+        memcpy(lat, profile.lat, sizeof(lat));
+        memcpy(lon, profile.lon, sizeof(lon));
+    } else {
+        ready = K10_GPS_AprsPos(lat, lon);
+    }
     unsigned cursor = 0;
     const char *hint = LCD_STR("MENU Save  EXIT", "MENU保存 EXIT返回");
     KEY_Code_t previous = KEYBOARD_GetKey();
@@ -278,38 +300,35 @@ static const char *edit_position(void)
         UI_DisplayClear();
         UI_PrintStringSmallBold(LCD_STR("Saved position", "保存位置"), 0, 127, 0);
         /* Use native ASCII glyphs and a separate caret row at the active digit. */
-        unsigned pitch = LCD_TEXT(7,6);
+        unsigned pitch = FONT_SMALL_PITCH;
         UI_PrintStringSmallNormal(lat, 2, 0, 2);
         UI_PrintStringSmallNormal(lon, 2, 0, 4);
         gFrameBuffer[cursor < 6 ? 3 : 5][2 + column*pitch] |= 1;
-        GUI_DisplaySmallest("* GPS  # N/S E/W", 64, 20, false, true);
+        GUI_DisplaySmallest("*GPS #N/S,E/W", 68, 20, false, true);
         UI_PrintStringSmallNormal(hint, 0, 127, 6);
         ST7565_BlitFullScreen();
         KEY_Code_t key = editor_key(&previous);
         if (key == KEY_EXIT) return LCD_STR("Listening", "接收中");
         if (key == KEY_MENU) {
             int32_t la, lo;
-            if (K10_GPS_ParseAprs(lat, lon, &la, &lo)) {
-                strcpy(profile.lat, lat);
-                strcpy(profile.lon, lon);
-                profile.saved = 1;
-                save_profile();
-                return LCD_STR("Position saved", "位置已存");
-            }
+            if (ready && K10_GPS_ParseAprs(lat, lon, &la, &lo))
+                return save_position(lat, lon);
             hint = LCD_STR("Invalid position", "位置无效");
         } else if (key == KEY_STAR) {
-            char la[9], lo[10];
-            if (K10_GPS_AprsPos(la, lo)) {
-                strcpy(lat, la);
-                strcpy(lon, lo);
+            if (K10_GPS_AprsPos(lat, lon)) {
+                ready = true;
+                hint = LCD_STR("MENU Save  EXIT", "MENU保存 EXIT返回");
             } else hint = LCD_STR("No GPS fix", "尚未定位");
         } else if (key == KEY_F) {
             if (cursor < 6) lat[7] = lat[7] == 'N' ? 'S' : 'N';
             else lon[8] = lon[8] == 'E' ? 'W' : 'E';
-        } else if (key <= KEY_9 || key == KEY_UP) {
-            if (key <= KEY_9) field[column] = '0' + key;
+        } else if (key <= KEY_9 || key == KEY_DOWN) {
+            if (key <= KEY_9) {
+                field[column] = '0' + key;
+                ready = true;
+            }
             cursor = (cursor + 1) % 13;
-        } else if (key == KEY_DOWN) cursor = (cursor + 12) % 13;
+        } else if (key == KEY_UP) cursor = (cursor + 12) % 13;
     }
 }
 
@@ -319,24 +338,21 @@ static void show(const struct profile *p, const struct aprs_packet *pkt, unsigne
     char line[24];
     UI_DisplayClear();
 #ifdef ENABLE_K10_ZH
-    if (!LCD_IS_ENGLISH) {
     UI_StatusClear();
     sprintf(line, "APRS %s  %s", p->saved ? "MEM" : "GPS", p->call);
     GUI_DisplaySmallest(line, 2, 1, true, true);
     sprintf(line, "5:%us", p->seconds);
     GUI_DisplaySmallest(line, 89, 1, true, true);
     ST7565_BlitStatusLine();
-    ZH_Draw(status, 2, 0, 1, 6);
-    ZH_Draw(pkt->sender, 2, 0, 16, 6);
-    unsigned n = strlen(pkt->text);
-    unsigned take = n > offset ? MIN(n-offset,20u) : 0;
-    memcpy(line,pkt->text+offset,take);
-    line[take]=0;
-    ZH_Draw(line, 2, 0, 29, 6);
-    ZH_Draw(LCD_STR("1Call 2Src 3Mem 4Msg", "1呼号 2源 3存 4消息"),0,127,44,6);
-    } else
-#endif
-    {
+    ZH_Draw(status, 2, 0, 0, 6);
+    ZH_DrawSmall(pkt->sender, 2, 0, 13, 6);
+    unsigned take = MIN(strlen(pkt->text) - offset, 20u);
+    memcpy(line, pkt->text + offset, take);
+    line[take] = 0;
+    ZH_DrawSmall(line, 2, 0, 23, 6);
+    ZH_Draw(LCD_STR("1Call 2Source 3Edit", "1呼号 2来源 3改坐标"), 1, 0, 31, 6);
+    ZH_Draw(LCD_STR("4Msg 5Timer 6Save GPS", "4消息 5周期 6存定位"), 1, 0, 44, 6);
+#else
     sprintf(line, "%s %s", p->saved ? "SAVED" : "GPS", p->call);
     UI_PrintStringSmallBold(line, 0, 0, 0);
     sprintf(line, "5:%us", p->seconds);
@@ -353,8 +369,8 @@ static void show(const struct profile *p, const struct aprs_packet *pkt, unsigne
         UI_PrintStringSmallNormal(line, 0, 127, 3 + i);
     }
     UI_PrintStringSmallNormal(LCD_STR("1 Call 2 Src 3 Pos", "1呼号 2来源 3存位置"), 0, 127, 5);
-    UI_PrintStringSmallNormal(LCD_STR("4 Msg PTT Position", "4消息 PTT发位置 EXIT"), 0, 127, 6);
-    }
+    UI_PrintStringSmallNormal(LCD_STR("4Msg 5Time 6GPS", "4消息 PTT发位置 EXIT"), 0, 127, 6);
+#endif
     ST7565_BlitFullScreen();
 }
 
@@ -521,7 +537,7 @@ void K10_APRS_Page(void)
                 status = edit_call(&profile);
             if (key == KEY_4)
                 status = send_message(&profile);
-            if (key == KEY_UP && offset + LCD_TEXT(36,20) < strlen(packet.text))
+            if (key == KEY_UP && offset + 20 < strlen(packet.text))
                 offset += 18;
             if (key == KEY_DOWN && offset >= 18)
                 offset -= 18;
@@ -535,6 +551,7 @@ void K10_APRS_Page(void)
             }
             if (key == KEY_3) status = edit_position();
             if (key == KEY_5) status = edit_interval();
+            if (key == KEY_6) status = save_current_position();
             if (key == KEY_PTT)
                 status = send_position(&profile);
             if (!status) {

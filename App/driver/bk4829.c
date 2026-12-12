@@ -1309,8 +1309,16 @@ void BK4819_ExitBypass(void)
     BK4819_WriteRegister(BK4819_REG_7E, (regVal & ~(0b111 << 3)) | (5u << 3));
 }
 
+#ifdef ENABLE_OLAFI
+static void stop_packet_rx(void);
+#endif
+
 void BK4819_PrepareTransmit(void)
 {
+#ifdef ENABLE_OLAFI
+    /* FM standby uses FSK and tone 2. Release them before selecting the mic. */
+    stop_packet_rx();
+#endif
     BK4819_ExitBypass();
     BK4819_ExitTxMute();
     BK4819_TxOn_Beep();
@@ -1918,15 +1926,18 @@ static void fsk_restart(void)
     packetSize = 0;
 }
 
+static void stop_packet_rx(void)
+{
+    fskActive = false;
+    BK4819_WriteRegister(BK4819_REG_59, 0);
+    BK4819_WriteRegister(BK4819_REG_58, 0);
+    BK4819_WriteRegister(BK4819_REG_70, 0);
+}
+
 uint16_t BK4819_MdcRxSetup(uint16_t mask)
 {
     if (gRxVfo->Modulation != MODULATION_FM) {
-        if (fskActive) {
-            BK4819_WriteRegister(0x59, 0);
-            BK4819_WriteRegister(0x58, 0);
-            BK4819_WriteRegister(0x70, 0);
-        }
-        fskActive = false;
+        if (fskActive) stop_packet_rx();
         return mask;
     }
     fskActive = true;

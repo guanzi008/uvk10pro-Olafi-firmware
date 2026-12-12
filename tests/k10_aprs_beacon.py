@@ -17,6 +17,7 @@ def run(build):
     if olafi:
         r.cpu.mem_map(0x40000000,0x30000)  # GNSS UART and DMA
         r.hook("BK4819_WriteRegister", lambda *_: None)
+        r.hook("UART_Send", lambda *_: None)
         r.hook("SYSTEM_DelayMs", lambda *_: None)
         r.hook("SYSTICK_DelayUs", lambda *_: None)
     def symbol(name):
@@ -35,13 +36,16 @@ def run(build):
     keys = iter([19, 13])
     r.call(symbol("edit_position"))
     assert profile()[9:28] == bytes(19) and r.nor[0xa180] == 1
-    keys = iter([19, 10])
+    keys = iter([19, 10, 13])  # a blank draft cannot accidentally select 0N/0E
+    r.call(symbol("edit_position"))
+    assert profile()[9:28] == bytes(19) and r.nor[0xa180] == 1
+    keys = iter([19] + [key for digit in "3113821212842" for key in (int(digit), 19)] + [10])
     r.call(symbol("edit_position"))
     assert profile()[1:2] == b"\x01" and profile()[9:28] == b"3113.82N\x0012128.42E\x00"
     keys = iter([19, 9, 19, 9, 10, 13])  # 99 degrees, then cancel
     r.call(symbol("edit_position"))
     assert profile()[9:16] == b"3113.82"
-    keys = iter([19, 15] + [19, 11]*6 + [15, 10])
+    keys = iter([19, 15] + [19, 12]*6 + [15, 10])
     r.call(symbol("edit_position"))
     assert profile()[16] == ord("S") and profile()[26] == ord("W")
     assert r.nor[0xa180:0xa1a4] == profile()
@@ -135,7 +139,7 @@ def run(build):
     busy_original=True
     service(4300)
     busy_original=False
-    for flag in ("gPttIsPressed","gScanStateDir","gMonitor","gCssBackgroundScan",
+    for flag in ("gPttIsPressed","gFlagPrepareTX","gScanStateDir","gMonitor","gCssBackgroundScan",
                  "g_SquelchLost","gSerialConfigCountDown_500ms","gSetting_KILLED","gWakeUp"):
         if flag in r.sym:
             put(flag,1,"<B")

@@ -13,7 +13,7 @@ Olafi 使用 UV-K10 Pro 的 PY32F071 / BK4829 驱动与原有配置格式，在�
 
 ## 本版操作
 
-Olafi v0.2.1-dev 的主页使用 K10 Pro 面板键位。短按 **MENU** 进入 F4 分类，例如「应用」「定位蓝牙」「信道」「按键」。左右翻项，MENU 进入或确认，EXIT 逐级返回，再进分类会记住上次选中的项目。「全部」保留 Olafi 原有的编号顺序，开头是 losehu 的「步进频率」。应用列表、短信、信令和卫星跟踪均在「应用」内。
+Olafi v0.2.2-dev 的主页使用 K10 Pro 面板键位。短按 **MENU** 进入 F4 分类，例如「应用」「定位蓝牙」「信道」「按键」。左右翻项，MENU 进入或确认，EXIT 逐级返回，再进分类会记住上次选中的项目。「全部」保留 Olafi 原有的编号顺序，开头是 losehu 的「步进频率」。应用列表、短信、信令和卫星跟踪均在「应用」内。
 
 | 主屏按键 | 功能 |
 | --- | --- |
@@ -30,6 +30,12 @@ Olafi v0.2.1-dev 的主页使用 K10 Pro 面板键位。短按 **MENU** 进入 F
 **APRS 后台位置报告。** 先在主页选好 APRS 的 FM 发射频率、功率和带宽。主屏按 **2** 打开内置 APRS，按 **1** 设置呼号，按 **2** 选择实时 GPS 或已保存位置。按 **5** 输入 **15–3600 秒** 的整数，MENU 保存，EXIT 取消，星号退一位。输入 **0** 并保存即可关闭。在另一信道重新保存会绑定当时的发射频率。此前的 1、5、10、30 分钟设置会自动换算为秒，旧记录缺少功率和带宽，迁移时使用低功率和宽带。重启后重新计满一个周期再发。
 
 退出 APRS 后，主页空闲时中间一行显示 **APRS**。可以切换信道、切换 A/B 或进入普通设置菜单。到期时电台检查当前接收和目标频率，空闲才发送，然后返回原来的 VFO。PTT、通话、扫描、专用 App 或深度休眠会让信标等候。恢复后只发一包，按成功发送的时间计算下一周期。实时 GPS 模式会保持定位模块工作并等有效定位，固定位置模式沿用用户保存的坐标。APRS 收包解码仍在 APRS 页面运行。单独安装的 F4「APRS TX」App 有自己的前台定时器。
+
+**保存和修改位置。** 主页短按 **2** 进入内置 APRS。有有效定位时按 **6**，看到「位置已存」，顶栏变为 **MEM**。下次信标将使用这组固定坐标，按 **2** 可切回实时 **GPS**。按 **3** 可查看和修改，数字键覆盖当前位，左退右进，# 切换当前半球，星号载入实时定位，MENU 保存，EXIT 取消。无定位或坐标已过期时，按 6 会提示「尚未定位」并保留原记录。
+
+**GPS 首次定位。** 在「定位蓝牙」打开定位信息页，左右键切换详情，查看从模块本次上电到第一条有效坐标的秒数。后台 GPS 已开启时，这个计时从实际供电开始。固件直接接收有效 GGA 或 RMC 坐标，UTC 校时使用带日期的 RMC。进入定位页即可开始搜星，短波芯片探测推迟到打开详情页。当前版本已回放 NMEA 输入，室外冷启动和热启动耗时待实机测量。
+
+**语音 PTT 验收。** 打开定时信标，退出内置 APRS。用另一台手台收到一次信标后，在主页按住 PTT 讲话，再切到另一个 FM 信道重复。ARM 回放检查发包后进入语音时的麦克风、静音、音调与 FSK 寄存器，以及松键后重新开启数字接收。空口人声需由对端确认。
 
 **后台短信。** 同频 FM 待机时，主固件接收 losehu 的 52 字节 FFSK 短信，主屏显示未读数。从「短信」打开最近的收件。内存保留最近 10 条收发记录，关机后清空。前台支持编辑、发送与可选自动回执。待机接收不自动发射回执。双守候时只接收当时正在监听的频率。
 
@@ -60,6 +66,8 @@ cmake --build --preset Olafi --parallel
 python3 tools/package_olafi.py --build-apps
 python3 tests/olafi_lcd.py build/Olafi --frames build/Olafi/screens
 python3 tests/k10_aprs_beacon.py build/Olafi
+python3 tests/olafi_aprs_ptt.py build/Olafi/f4hwn.k10.elf
+python3 tests/olafi_gps_position.py build/Olafi
 python3 tests/k10_panel_elf.py build/Olafi/f4hwn.k10.elf
 node tests/olafi_web.mjs build/Olafi/OlafiLCD.bin build/Olafi/apps/olafi_mdc.app build/Olafi/test-tle.bin
 python3 tests/olafi_features.py build/Olafi build/Olafi/test-tle.bin

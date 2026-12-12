@@ -1,6 +1,6 @@
 # Olafi · UV-K10 Pro
 
-Olafi 是面向泉盛 UV-K10 Pro GPS＋短波版的固件移植。v0.2.1-dev 支持自定义秒数的后台 APRS 位置报告、FM 待机收短信、机上多星 TLE 解算和方位图。主屏遵循 K10 面板丝印，菜单、频谱和收音界面移植 losehu 代码与资源。保留 BLE、GPS、APRS、Si4732、三侧键、校准高功率档及 F4 App 安装。短按 MENU 进入 F4 分类，在「应用 → 应用列表」打开 App，也可长按 6 直达。「全部」保留原菜单顺序。
+Olafi 是面向泉盛 UV-K10 Pro GPS＋短波版的固件移植。v0.2.2-dev 修正后台信标后的语音 PTT，支持一键保存 GPS 定位、自定义秒数的后台 APRS 位置报告、FM 待机收短信、机上多星 TLE 解算和方位图。主屏遵循 K10 面板丝印，菜单、频谱和收音界面移植 losehu 代码与资源。保留 BLE、GPS、APRS、Si4732、三侧键、校准高功率档及 F4 App 安装。短按 MENU 进入 F4 分类，在「应用 → 应用列表」打开 App，也可长按 6 直达。「全部」保留原菜单顺序。
 
 - [Olafi Studio 刷机与下载](https://iittu.github.io/uvk10pro-Olafi-firmware/)
 - [试刷说明、快捷键和移植范围](docs/olafi.md)
@@ -31,7 +31,7 @@ Olafi 是面向泉盛 UV-K10 Pro GPS＋短波版的固件移植。v0.2.1-dev 支
 | 中英文切换 | 在「显示 → 语言」或 **Display → Lang** 选择并按 MENU 保存。首次刷机默认中文，开机可使用原厂字库，安装 K10Font 后优先使用配套字库。升级时保留已保存的语言选择。中文使用 Dondji 的文泉驿字形，英文使用 F4 的原始标签、字体和菜单排版。 |
 | 面板操作 | A/B 切换活动行，V/M 切换频率与信道，Band 切换频段。调数值时左减右加，浏览列表时左上一项、右下一项。信道库为空时，V/M 可引导保存首个信道。长按 6 到达门槛即打开 Apps。 |
 | 短波与调频广播 | **SW Radio** 支持 AM、LSB、USB、FM。短按 3 Mod 切解调，MENU 选择带宽或步进，左右键调值。优化后的 Si4732 冷加载在一台样机上约 1.27 秒，LSB 与 USB 之间切换复用已加载的补丁。安装 **SW Radio** 后，主屏按 **0** 直接进入 FM，按 **3 Mod** 依次切换 AM 短波、LSB、USB 和 FM。 |
-| GPS 与内置 APRS | 按 GPS 快捷键后，状态栏依次用沙漏、放大镜、准星表示启动、搜星和已定位。GPSpos 显示定位状态、坐标、UTC、海拔和卫星数。主屏按 2 Msg 进入 APRS，可接收 Bell 202 / AX.25 包，发送位置或文字。位置可选实时 GPS 或手动坐标。首次手动编辑预填上海参考点，按 MENU 才保存。 |
+| GPS 与内置 APRS | 按 GPS 快捷键后，状态栏依次用沙漏、放大镜、准星表示启动、搜星和已定位。GPSpos 显示定位状态、坐标、UTC、海拔和卫星数。主屏按 2 Msg 进入 APRS，可接收 Bell 202 / AX.25 包，发送位置或文字。按 6 保存当前有效定位并使用固定位置，按 3 可编辑，按 2 切回实时 GPS。GPS 详情可查看本次上电至首次定位的秒数。 |
 | 定时位置报告 | 在 Olafi 内置 APRS 中按 5，输入 15–3600 秒，MENU 保存，0 关闭。换信道、切 A/B 或浏览普通菜单时继续工作，在绑定的频率空闲时发送，然后恢复原收听频率。接收解码在 APRS 前台运行。 |
 | 背光与蓝牙写频 | **Display → RGB** 提供七种待机背光颜色。GPS/BLE 分类提供 BLE 和 BTprog 写频开关，支持兼容客户端读取、编辑和回读信道。 |
 | 系统信息与备份 | **SystemInfo** 显示版本、提交号和系统状态。随仓库提供的只读 USB 工具可将原厂开放的 511 个片外 Flash 扇区读两遍，逐扇区校验，再独立读取 4 KiB 校准区。 |
@@ -69,7 +69,7 @@ These are 128 × 64 LCD frames rendered by the firmware in ARM emulation and enl
 | English and Simplified Chinese | Select **Display → Lang** and press MENU. Fresh installs use Simplified Chinese with the factory glyphs at boot and prefer K10Font once installed. Upgrades retain the saved language setting. Chinese uses the WenQuanYi glyphs from Dondji. English uses the original F4 labels, fonts and menu layout. |
 | K10 keypad | A/B selects the active VFO, V/M switches between frequency and memory, and Band selects the band. Left decreases a value or selects the previous list item. Right increases it or selects the next item. V/M offers to save the first channel when memory is empty. Hold 6 to open Apps as soon as the hold threshold is reached. |
 | Shortwave and broadcast FM | **SW Radio** supports AM, LSB, USB and FM. Press 3 Mod to change demodulation, MENU to select bandwidth or tuning step, and the arrows to adjust. One test unit took about 1.27 seconds for the optimized Si4732 cold start. LSB and USB share the loaded patch. With **SW Radio** installed, press **0** for FM, then **3 Mod** for shortwave AM, LSB, USB and back to FM. |
-| GPS and resident APRS | The status bar shows an hourglass at power-on, a magnifying glass while searching for satellites and a crosshair for a current fix. GPSpos shows fix status, coordinates, UTC, altitude and satellite count. Press 2 Msg for the Bell 202 / AX.25 receiver, position reports and text messages. Choose a live GPS fix or enter coordinates manually. The editor initially suggests a Shanghai reference point and saves it only when confirmed. |
+| GPS and resident APRS | The status bar shows an hourglass at power-on, a magnifying glass while searching for satellites and a crosshair for a current fix. GPSpos shows fix status, coordinates, UTC, altitude and satellite count. Press 2 Msg for the Bell 202 / AX.25 receiver, position reports and text messages. Press 6 to save the current fix and select the fixed position, 3 to edit it, or 2 to switch back to live GPS. GPS details show seconds from receiver power-on to the first valid fix. |
 | Periodic position reports | In Olafi’s resident APRS screen, press 5, enter 15–3600 seconds (0 disables) and press MENU. The timer works across channel and VFO changes and in settings. It waits for an idle radio, transmits on the saved frequency and restores the listening VFO. Packet reception runs while the APRS screen is open. |
 | Backlight and Bluetooth programming | **Display → RGB** offers seven idle backlight colors. The GPS/BLE menu provides BLE and BTprog switches for reading, editing and verifying channels with a compatible client. |
 | Diagnostics and backup | **SystemInfo** shows the firmware version, commit and system information. The read-only USB backup tool reads all 511 sectors exposed by stock firmware twice, compares each sector, then reads the 4 KiB factory calibration sector separately. |
