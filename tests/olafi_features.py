@@ -94,7 +94,7 @@ def check(build, catalogue):
     def string(address):
         return bytes(cpu.mem_read(address,60)).split(b"\0")[0].decode("gb2312",errors="replace")
     labels=[]
-    for symbol in ("UI_PrintStringSmallNormal","GUI_DisplaySmallest","ZH_Draw"):
+    for symbol in ("UI_PrintStringSmallNormal","GUI_DisplaySmallest","ZH_Draw","ZH_DrawSmall"):
         addr=screen.sym[symbol]&~1
         def trace(cpu,address,size,data):
             labels.append(string(cpu.reg_read(REGS[0])))
@@ -128,6 +128,7 @@ def check(build, catalogue):
     labels.clear()
     keys.extend(taps([10,2,6,1,15,2,6,10,11,1,15,9,4,6,6,4,10,11,1,13,13]))
     run("olafi_sms")
+    assert "xiong" in labels and "zhong" in labels
     assert "按" in labels and "袄" in labels and "中" in labels and "袄中" not in labels
     live = [line for line in labels if line.startswith(("1胸2雄", "1中2重"))]
     assert live[0].startswith("1胸2雄") and live[-1].startswith("1中2重")

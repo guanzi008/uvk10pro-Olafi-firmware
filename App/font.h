@@ -56,6 +56,9 @@ void FONT_DrawBigGlyph(uint8_t glyph, uint8_t *top, uint8_t *bottom);
 
 void FONT_DrawBigDigit(uint8_t font, uint8_t glyph, uint8_t *top, uint8_t *bottom);
 extern const uint8_t gFont3x5[96][3];
+#ifdef ENABLE_OLAFI
+extern const uint8_t gOlafiAscii[94][5], gOlafiTiny[96][3];
+#endif
 
 #define FONT_SMALL_WIDTH       6u
 #if defined(ENABLE_K10) && !defined(ENABLE_OLAFI)

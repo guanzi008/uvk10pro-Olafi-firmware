@@ -148,6 +148,13 @@ void SystemInit(void)
   /* Set the LSI clock to 32.768KHz by default */
 //   RCC->ICSCR = (RCC->ICSCR & 0xFE000000) | (0x1 << 13) | ((*(uint32_t *)(0x1fff3208)) & 0x0000FFFF) | ((*(uint32_t *)(0x1fff3348))<<16);
   
+#ifdef ENABLE_K10
+  /* Only application-owned sources may fire after relocating VTOR. */
+  SysTick->CTRL = 0;
+  NVIC->ICER[0] = 0xffffffffu;
+  NVIC->ICPR[0] = 0xffffffffu;
+  SCB->ICSR = SCB_ICSR_PENDSVCLR_Msk | SCB_ICSR_PENDSTCLR_Msk;
+#endif
   /* Configure the Vector Table location add offset address ------------------*/
 #ifdef VECT_TAB_SRAM
   SCB->VTOR = SRAM_BASE | VECT_TAB_OFFSET; /* Vector Table Relocation in Internal SRAM */

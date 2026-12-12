@@ -430,12 +430,29 @@ const char gSubMenu_SCRAMBLER[][7] FW_ASSET =
 #define SIDE_PTT_B(X)
 #endif
 
+#ifdef ENABLE_OLAFI
+/* In persisted action order. Avoid padding or a pointer per short label. */
+#define SIDEFUNCTION_NAME_ENTRY(action, name) name "\0"
+static const char sideLabels[] = SIDEFUNCTION_NAMES(SIDEFUNCTION_NAME_ENTRY);
+#else
 #define SIDEFUNCTION_NAME_ENTRY(action, name) [action] = name,
-const char gSubMenu_SIDEFUNCTIONS[ACTION_OPT_LEN][14] FW_ASSET =
-{
+static const char gSubMenu_SIDEFUNCTIONS[ACTION_OPT_LEN][14] FW_ASSET = {
     SIDEFUNCTION_NAMES(SIDEFUNCTION_NAME_ENTRY)
 };
+#endif
 #undef SIDEFUNCTION_NAME_ENTRY
+
+void UI_LoadSideFunctionLabel(char *buffer, unsigned index)
+{
+#ifdef ENABLE_OLAFI
+    const char *name = sideLabels;
+    if (index >= ACTION_OPT_LEN) index = ACTION_OPT_NONE;
+    while (index--) name += strlen(name) + 1;
+    K10_ReadLabel(buffer, name, 14);
+#else
+    FW_ASSETS_STRCPY(buffer, gSubMenu_SIDEFUNCTIONS, index);
+#endif
+}
 
 #define SIDEFUNCTION_COUNT_ENTRY(action, name) + 1u
 #define SIDEFUNCTION_MASK_ENTRY(action, name) | (1u << (action))
@@ -1876,7 +1893,7 @@ void UI_DisplayMenu(void)
         case MENU_MLONG:
         {
             const uint8_t action = gSubMenuSelection;
-            FW_ASSETS_STRCPY(String, gSubMenu_SIDEFUNCTIONS, gSubMenuSelection);
+            UI_LoadSideFunctionLabel(String, gSubMenuSelection);
             if (!ACTION_IsAvailable(action)) {
                 strcpy(top_right_badge, LCD_STR("N/A", "无"));
                 top_right_badge_line = 5;

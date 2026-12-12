@@ -66,6 +66,15 @@ static int32_t tz_seconds(void)
 }
 
 /* ------------------------------------------------------------- RTC */
+static bool rtc_write_ready(void)
+{
+    /* RTOFF crosses from the 32 kHz domain. A stopped clock must not hold
+     * startup, the USB handshake or GPS time sync in a register poll. */
+    for (unsigned n = 0; n < 64000u; ++n)
+        if (LL_RTC_IsActiveFlag_RTOF(RTC)) return true;
+    return false;
+}
+
 void K10_Clock_Init(void)
 {
     struct { uint16_t magic; uint8_t tz; } b;
@@ -79,7 +88,7 @@ void K10_Clock_Init(void)
     LL_PWR_EnableBkUpAccess();
 
     if (LL_RCC_IsEnabledRTC() && LL_RCC_GetRTCClockSource() == LL_RCC_RTC_CLKSOURCE_LSE && LL_RCC_LSE_IsReady()) {
-        gRtcOk = true;                  /* kept running through power-off / reset */
+        gRtcOk = rtc_write_ready();     /* retained across power-off / reset */
         return;
     }
     LL_RCC_ForceBackupDomainReset();
@@ -90,13 +99,12 @@ void K10_Clock_Init(void)
             return;
     LL_RCC_SetRTCClockSource(LL_RCC_RTC_CLKSOURCE_LSE);
     LL_RCC_EnableRTC();
-    while (!LL_RTC_IsActiveFlag_RTOF(RTC)) {}
+    if (!rtc_write_ready()) return;
     LL_RTC_DisableWriteProtection(RTC);
     LL_RTC_SetAsynchPrescaler(RTC, 32767u);
     LL_RTC_TIME_Set(RTC, 0);
     LL_RTC_EnableWriteProtection(RTC);
-    while (!LL_RTC_IsActiveFlag_RTOF(RTC)) {}
-    gRtcOk = true;
+    gRtcOk = rtc_write_ready();
 }
 
 uint32_t K10_Clock_Utc(void)
@@ -127,11 +135,11 @@ void K10_Clock_SetUtc(uint32_t t)
 {
     if (!gRtcOk)
         return;
-    while (!LL_RTC_IsActiveFlag_RTOF(RTC)) {}
+    if (!rtc_write_ready()) return;
     LL_RTC_DisableWriteProtection(RTC);
     LL_RTC_TIME_Set(RTC, t);
     LL_RTC_EnableWriteProtection(RTC);
-    while (!LL_RTC_IsActiveFlag_RTOF(RTC)) {}
+    gRtcOk = rtc_write_ready();
 }
 
 void K10_Clock_FromHost(uint32_t t)

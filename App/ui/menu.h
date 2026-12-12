@@ -307,7 +307,7 @@ extern const char            gSubMenu_SET_NAV[2][17];
 #endif
 
 #define SIDEFUNCTION_COUNT ACTION_OPT_LEN
-extern const char gSubMenu_SIDEFUNCTIONS[ACTION_OPT_LEN][14];
+void UI_LoadSideFunctionLabel(char *buffer, unsigned index);
                          
 extern bool              gIsInSubMenu;
                          

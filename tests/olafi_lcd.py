@@ -86,6 +86,18 @@ def check(build, out):
             for y in range(12):
                 assert pixel(frame, x, y + 12) == glyph_pixel(raw, char, x, y), (char, x, y)
 
+    # Check every printable glyph through the mixed-text renderer and the App
+    # small-text API. Even the widest pairs need one clear LCD column.
+    for ch in map(chr, range(33, 127)):
+        glyph = bytes(screen.cpu.mem_read(screen.sym["gOlafiAscii"] + (ord(ch)-33)*5, 5))
+        assert any(glyph)
+        screen.call("UI_DisplayClear")
+        screen.call("ZH_DrawSmall", screen.put(ch*2), 0, 0, 0, 6)
+        assert screen.frame()[128:140] == (glyph + bytes(1))*2, ch
+        screen.call("UI_DisplayClear")
+        screen.call("UI_PrintStringSmallNormal", screen.put(ch*2), 0, 0, 0)
+        assert screen.frame()[128:142] == (bytes(1) + glyph + bytes(1))*2, ch
+    screen.call("UI_DisplayClear")
     # Replay all valid prefixes against the source dictionary. Inspect the text
     # and first candidate page after each digit, before entering the MENU mode.
     keypad = str.maketrans("abcdefghijklmnopqrstuvwxyz", "22233344455566677778889999")
@@ -111,6 +123,35 @@ def check(build, out):
         for _, word, chars in choices:
             ime(11)  # right wraps back to the first, then visits the rest
             assert preview() == (word, chars[:6]), (prefix, word)
+
+    # Confirm both editor layouts at native resolution, including the second
+    # row, the transition between groups of six and wrap to the first group.
+    out.mkdir(parents=True, exist_ok=True)
+    for code, y in (("7426",16), ("7",24), ("94664",24)):
+        screen.cpu.mem_write(SCRATCH, bytes(30))
+        for key in code: ime(int(key))
+        matches = prefixes[code]
+        choices = [m for m in matches if m[0] == code] or matches
+        for selected in range(len(choices)):
+            screen.call("UI_DisplayClear")
+            screen.call("Olafi_IME_Draw", SCRATCH, y)
+            frame = screen.frame()
+            x, row = 6 * len(code) + 8, y
+            for i in range(selected // 6 * 6, min(len(choices), selected // 6 * 6 + 6)):
+                word = choices[i][1]
+                width = len(word) * 6 + 2
+                if x + width > 128: x, row = 2, row+8
+                assert row <= y+8
+                ascii_at = screen.sym["gOlafiAscii"]
+                glyphs = b"".join(bytes(screen.cpu.mem_read(ascii_at + (ord(ch)-33)*5, 5)) + bytes(1) for ch in word)
+                ink = bytes([0]) + glyphs + bytes([0])
+                if i == selected: ink = bytes(b ^ 255 for b in ink)
+                at = (row // 8 + 1)*128+x
+                assert frame[at:at+width] == ink, (code, selected, word)
+                x += width+2
+            if code == "7426" and selected == 0: png(out / "olafi-ime-readings.png", frame)
+            if selected == 0: ime(10)
+            ime(11)
 
     screen.cpu.mem_write(SCRATCH, bytes(30))
     ime(2); ime(6)
@@ -236,7 +277,7 @@ def check(build, out):
         frame = rename.frame()
         for x in range(11):
             for y in range(12):
-                assert pixel(frame, 8+x, 34+y) == glyph_pixel(raw, char, x, y)
+                assert pixel(frame, 8+x, 42+y) == glyph_pixel(raw, char, x, y)
         png(out / picture, frame)
     check_candidate("胸", "olafi-ime-xiong.png")
     press(10); press(right)

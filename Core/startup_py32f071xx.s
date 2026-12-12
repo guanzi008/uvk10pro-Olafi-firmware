@@ -69,6 +69,9 @@ defined in linker script */
   .weak Reset_Handler
   .type Reset_Handler, %function
 Reset_Handler:
+#ifdef ENABLE_K10
+  cpsid i               /* BL can branch here without a hardware reset. */
+#endif
   ldr   r0, =_estack
   mov   sp, r0          /* set stack pointer */
 

@@ -129,7 +129,7 @@ def package(output, screenshot):
             shutil.copyfile(path, output / path.name)
     shutil.copyfile(screenshot, output / "olafi-screen.png")
     for name in ("olafi-categories.png", "olafi-aprs-timer.png", "olafi-aprs-position.png",
-                 "olafi-gps-details.png", "olafi-spectrum.png", "olafi-fm.png", "olafi-satellite.png"):
+                 "olafi-gps-details.png", "olafi-ime-readings.png", "olafi-spectrum.png", "olafi-fm.png", "olafi-satellite.png"):
         shutil.copyfile(screenshot.parent / name, output / name)
     image = BUILD / "f4hwn.k10.bin"
     sp, reset = struct.unpack("<II", image.read_bytes()[:8])
@@ -138,7 +138,7 @@ def package(output, screenshot):
         raise ValueError("Invalid K10 vector table or image size")
     labelled = BUILD / "Olafi-K10-Pro.bin"
     shutil.copyfile(image, labelled)
-    manifest = {"target": "UV-K10 Pro GPS + SW", "version": "v0.2.6-dev",
+    manifest = {"target": "UV-K10 Pro GPS + SW", "version": "v0.2.7-dev",
                 "commit": git("rev-parse", "HEAD"), "firmware": artifact(labelled, output),
                 "lcd": artifact(BUILD / "OlafiLCD.bin", output), "defaultApps": DEFAULT, "beam": True, "apps": []}
     for info in result:

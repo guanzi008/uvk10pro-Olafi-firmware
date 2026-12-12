@@ -24,16 +24,17 @@
 #include "external/printf/printf.h"
 #include "font.h"
 #include "ui/language.h"
-#ifdef ENABLE_OLAFI
-extern const uint8_t gOlafiAscii[94][6], gOlafiTiny[96][3];
-#endif
 #include "fw_assets.h"
 #include "ui/helper.h"
 #include "ui/inputbox.h"
 #include "misc.h"
 #include "settings.h"
 
+#ifdef ENABLE_OLAFI
+static const char *const gUiText[UI_TEXT_COUNT] = {
+#else
 static const char gUiText[UI_TEXT_COUNT][UI_TEXT_SIZE] FW_ASSET = {
+#endif
     [UI_TEXT_VFO_NORMAL]           = "",
     [UI_TEXT_VFO_BUSY]             = LCD_LABEL(L_BUSY, "BUSY", "占用"),
     [UI_TEXT_VFO_BAT_LOW]          = LCD_LABEL(L_BAT_LOW, "BAT LOW", "电压低"),
@@ -83,7 +84,7 @@ void UI_LoadText(char *buffer, uint32_t size, UI_Text_t text)
         return;
     }
 
-    FW_ASSETS_ReadStr(buffer, gUiText[text], MIN(size, sizeof(gUiText[0])));
+    FW_ASSETS_ReadStr(buffer, gUiText[text], MIN(size, UI_TEXT_SIZE));
 }
 
 
@@ -119,7 +120,7 @@ void UI_PrintStringBuffer(const char *pString, uint8_t *buffer, const uint8_t *f
     for (size_t i = 0; i < Length; i++) {
         const uint8_t c = (uint8_t)pString[i];
         if (c > ' ' && c < 127)
-            memcpy(buffer + i * char_spacing + 1u, gOlafiAscii[c - 33], 6);
+            memcpy(buffer + i * char_spacing + 1u, gOlafiAscii[c - 33], sizeof(gOlafiAscii[0]));
     }
 #else
 #ifdef ENABLE_K10

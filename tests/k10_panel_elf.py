@@ -65,6 +65,8 @@ class Radio:
     def call(self, name, *args):
         for reg, value in zip(REGS, args):
             self.cpu.reg_write(reg, value)
+        if len(args) > 4:
+            self.cpu.mem_write(0x20004000, struct.pack("<" + "I" * (len(args) - 4), *args[4:]))
         self.cpu.reg_write(UC_ARM_REG_SP, 0x20004000)
         self.cpu.reg_write(UC_ARM_REG_LR, RETURN | 1)
         self.cpu.emu_start(self.sym[name] | 1, RETURN, count=1_000_000)
@@ -168,7 +170,7 @@ def check(path):
     for declared in (4, 24):
         reply, = receive(0x02bc, declared, hello)
         assert len(reply) == 56 and reply[:4] == struct.pack("<HH", 0x02bd, 52)
-        expected_version = b"Olafi v0.2.6" if (path.parent / "OlafiLCD.bin").exists() else b"F4HWN v7.0.0"
+        expected_version = b"Olafi v0.2.7" if (path.parent / "OlafiLCD.bin").exists() else b"F4HWN v7.0.0"
         assert reply[4:20].rstrip(b"\0") == expected_version
         assert reply[22:24] == bytes(2) and reply[40:56] == bytes(16)
     assert receive(0x02c5,12,body(64,64)+record+bytes(64)) == [struct.pack("<HHI",0x2c6,4,64)]

@@ -5,7 +5,6 @@
 #ifdef ENABLE_OLAFI
 #include "olafi_lcd.h"
 #include "ui/olafi_resources.h"
-extern const uint8_t gOlafiAscii[94][6];
 #else
 #include "k10_font_resource.h"
 #endif
@@ -190,7 +189,7 @@ static void draw_text(const char *text, unsigned x, unsigned end, unsigned y,
     const unsigned limit = end > x && end < LCD_WIDTH ? end + 1 : LCD_WIDTH;
 #ifdef ENABLE_OLAFI
     const unsigned chinese_pitch = size == 12 ? 12u : 9u;
-    const unsigned ascii_width = 6u;
+    const unsigned ascii_width = sizeof(gOlafiAscii[0]);
 #else
     const unsigned chinese_pitch = size + 1u;
     const unsigned ascii_width = 5u;

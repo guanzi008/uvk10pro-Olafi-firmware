@@ -24,6 +24,11 @@ void SYSTICK_Init(void)
     gTickMultiplier = SystemCoreClock / 1000000;
 
     NVIC_SetPriority(SysTick_IRQn, 0);
+#ifdef ENABLE_K10
+    __DSB();
+    __ISB();
+    __enable_irq();
+#endif
 }
 void SYSTICK_DelayUs(uint32_t Delay)
 {

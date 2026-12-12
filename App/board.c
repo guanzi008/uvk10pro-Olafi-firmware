@@ -363,6 +363,8 @@ void BOARD_K10_PowerOff(void)
         if (on == 7)
             NVIC_SystemReset();
 
+        /* One WFE consumes any pending edge. A stale event just repeats the
+         * level check; draining it after sampling PB7 can lose a real wake. */
         LL_EXTI_ClearFlag(LL_EXTI_LINE_7);
         if (K10_PowerSwitchOn())
             continue;                                /* rose before the event was armed */
@@ -370,8 +372,7 @@ void BOARD_K10_PowerOff(void)
         SysTick->CTRL &= ~SysTick_CTRL_ENABLE_Msk;
         PWR->CR1 |= PWR_CR1_LPR | PWR_CR1_VOS;       /* low-power regulator + VOS in STOP */
         SCB->SCR |= SCB_SCR_SLEEPDEEP_Msk;
-        __SEV();
-        __WFE();                                     /* clears the event just set */
+        __DSB();
         __WFE();                                     /* STOP until the PB7 edge */
         SCB->SCR &= ~SCB_SCR_SLEEPDEEP_Msk;
         SysTick->CTRL |= SysTick_CTRL_ENABLE_Msk;
@@ -412,10 +413,10 @@ void BOARD_Init(void)
 #ifdef ENABLE_K10
     /* Powered with the switch off (battery inserted, or reset while off):
      * stay off until it is switched on. */
-    for (uint8_t i = 0; i < 7 && !K10_PowerSwitchOn(); i++) {
-        SYSTEM_DelayMs(1);
-        if (i == 6)
+    for (uint8_t i = 0; !K10_PowerSwitchOn(); i++) {
+        if (i == 7)
             BOARD_K10_PowerOff();
+        SYSTEM_DelayMs(1);
     }
 #endif
     BOARD_ADC_Init();

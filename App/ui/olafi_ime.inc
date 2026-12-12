@@ -102,8 +102,33 @@ void Olafi_IME_Draw(const OlafiIme *ime, unsigned y)
         ZH_DrawSmall("2-9拼音", 2, 0, y, 6);
         return;
     }
+    if (y > FRAME_LINES * 8 - 8) return;
+    Prefix prefix;
+    if (!ime_prefix(ime->digits, &prefix)) return;
     ZH_DrawSmall(ime->digits, 2, 0, y, 6);
-    ZH_DrawSmall(ime->spelling, 54, 0, y, 6);
+    unsigned x = 6 * strlen(ime->digits) + 8, row = y;
+    unsigned first = ime->reading / 6 * 6;
+    for (unsigned i = first; i < prefix.readings && i < first + 6; ++i) {
+        char word[7] = {0};
+        unsigned index = (prefix.code_first & 511) + i;
+        PY25Q16_ReadBufferPhysical(IME_READINGS + index * sizeof(Reading), word, 6);
+        unsigned width = 6 * strlen(word) + 2;
+        if (x + width > LCD_WIDTH) {
+            if (row != y) break;
+            x = 2;
+            row += 8;
+        }
+        ZH_DrawSmall(word, x + 1, 0, row, 6);
+        if (i == ime->reading && row + 8 <= FRAME_LINES * 8) {
+            const unsigned mask = 0xffu << (row & 7u);
+            for (unsigned col = x; col < x + width; ++col) {
+                gFrameBuffer[row / 8][col] ^= mask;
+                if (row & 7u) gFrameBuffer[row / 8 + 1][col] ^= mask >> 8;
+            }
+        }
+        x += width + 2;
+    }
+    if (prefix.readings > 6) ZH_DrawSmall("<>", 114, 0, y + 18, 6);
     char line[19];
     for (unsigned i = 0; i < ime->count; ++i) {
         line[3*i] = '1' + i;
@@ -111,6 +136,6 @@ void Olafi_IME_Draw(const OlafiIme *ime, unsigned y)
         line[3*i+2] = ime->glyphs[2*i+1];
     }
     line[ime->count * 3] = 0;
-    ZH_Draw(line, 2, 0, y + 10, 6);
-    ZH_DrawSmall(ime->selecting ? "<>换音 1-6选字" : "1首字 <>翻页 M选音", 2, 0, y + 24, 6);
+    ZH_Draw(line, 2, 0, y + 18, 6);
+    ZH_DrawSmall(ime->selecting ? "<>换音 1-6选字" : "1首字 <>翻页 M选音", 2, 0, y + 32, 6);
 }

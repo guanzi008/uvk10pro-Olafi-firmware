@@ -1483,7 +1483,7 @@ static void UI_PrintScanRangeCss(char *String, uint8_t LabelX, uint8_t ValueX, u
 static void UI_PrintActionPickerLabel(uint8_t index, uint8_t line, bool big)
 {
     char label[20];
-    FW_ASSETS_STRCPY(label, gSubMenu_SIDEFUNCTIONS, index);
+    UI_LoadSideFunctionLabel(label, index);
 
     char *newline = strchr(label, '\n');
     if (newline != NULL)
