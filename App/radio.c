@@ -554,6 +554,17 @@ void RADIO_ConfigureChannel(const unsigned int VFO, const unsigned int configure
     RADIO_ConfigureSquelchAndOutputPower(pVfo);
 }
 
+#ifdef ENABLE_K10
+uint8_t RADIO_K10PowerLevel(uint8_t setting)
+{
+    if (setting == OUTPUT_POWER_USER)
+        return gSetting_set_pwr < 3 ? gSetting_set_pwr : 0;
+    if (setting == OUTPUT_POWER_HIGH) return 2;
+    if (setting == OUTPUT_POWER_MID) return 1;
+    return 0;
+}
+#endif
+
 void RADIO_ConfigureSquelchAndOutputPower(VFO_Info_t *pInfo)
 {
 
@@ -671,14 +682,7 @@ void RADIO_ConfigureSquelchAndOutputPower(VFO_Info_t *pInfo)
 
 #ifdef ENABLE_K10
     /* UV-K10 Pro: native 7-band x 3-level (LOW/MIDDLE/HIGH) stock calibration at 0x0200A8 */
-    if (currentPower == OUTPUT_POWER_USER)
-        Op = (gSetting_set_pwr < 3) ? gSetting_set_pwr : 0;
-    else if (currentPower == OUTPUT_POWER_HIGH)
-        Op = 2;
-    else if (currentPower == OUTPUT_POWER_MID)
-        Op = 1;
-    else
-        Op = 0;
+    Op = RADIO_K10PowerLevel(currentPower);
 
     PY25Q16_ReadBuffer(0x0200A8u + ((uint32_t)Band * 16u) + ((uint32_t)Op * 3u), Txp, 3);
 #else

@@ -100,7 +100,7 @@ def check(build):
         full = r.frame()
         active_check(full, v, "olafi_SEND", idle, (0, 1))
         previous = full[middle:middle+128]
-        assert any(previous)
+        assert any(previous[88:])
         for _ in range(4):
             r.call("UI_DisplayMain")
             assert r.frame()[middle:middle+128] == previous
@@ -108,12 +108,35 @@ def check(build):
             assert r.frame() == full
         level = 0
         for _ in range(26): r.call("UI_DisplayAudioBar")
-        assert not any(r.frame()[middle:middle+128])
+        assert r.frame()[middle:middle+88] == previous[:88]
+        assert not any(r.frame()[middle+88:middle+128])
         level = 800
         r.set_byte("gCurrentFunction", 0)
         r.call("UI_DisplayMain")
         assert r.frame()[:middle] == idle[:middle] and r.frame()[middle+128:] == idle[middle+128:]
     assert flushed == [4]*62  # panel page 0 is the status line
+
+    power_offset, = layout(build, ["offsetof(VFO_Info_t, OUTPUT_POWER)"])
+    for v in (0, 1):
+        addr = ee + vfo + size*v
+        cpu.mem_write(r.sym["gCurrentVfo"], struct.pack("<I", addr))
+        r.set_byte("gCurrentFunction", 1)
+        for setting, preset, bars in ((1,2,3), (5,1,3), (6,0,6), (7,0,9),
+                                     (0,0,3), (0,1,6), (0,2,9), (0,15,3)):
+            cpu.mem_write(addr+power_offset, bytes([setting]))
+            r.set_byte("gSetting_set_pwr", preset)
+            for mic in (0, 1):
+                r.set_byte("gSetting_mic_bar", mic)
+                r.call("UI_DisplayMain")
+                r.call("UI_DisplayAudioBar")
+                line = r.frame()[middle:middle+128]
+                for i in range(9):
+                    assert line[24+5*i:29+5*i] == (bytes([0x3e])*4 + bytes(1) if i < bars else bytes(5))
+                assert bool(any(line[72:])) == bool(mic)
+                if v == 1 and setting == 7 and mic:
+                    png(figures/"olafi-transmit.png", r.frame())
+        cpu.mem_write(addr+power_offset, bytes([1]))
+    r.set_byte("gSetting_set_pwr", 1)
 
     mode_offset, freq, channel_only, name, name_freq = layout(build, [
         "offsetof(__typeof__(gEeprom), CHANNEL_DISPLAY_MODE)",
@@ -192,6 +215,21 @@ def check(build):
         if not committed: hdr[18] &= 0xfe
         r.nor[at:at+64] = hdr
 
+    cat_channels, tx_power, shared_power = layout(build, ["CAT_CHANNELS", "MENU_TXP", "MENU_SET_PWR"])
+    menu(cat_channels, tx_power)
+    r.set_byte("gSubMenuSelection", 3)
+    expect("高")
+    menu(cat_channels, shared_power)
+    r.set_byte("gSubMenuSelection", 2)
+    expect("高")
+    r.set_byte("gK10EnglishPreference", 1)
+    r.call("ZH_RefreshLanguage")
+    expect("HIGH")
+    r.set_byte("gK10EnglishPreference", 0)
+    r.call("ZH_RefreshLanguage")
+    r.call("MENU_AcceptSetting")
+    assert r.byte("gSetting_set_pwr") == 2 and r.byte("gFlagResetVfos") and r.byte("gRequestSaveSettings")
+
     menu(cat_apps, apps)
     expect("0 个")
     slot(0,"SMS"); slot(13,"MDC"); slot(3,"Pending",False); slot(45,"K10Font")
@@ -208,7 +246,7 @@ def check(build):
     state = 0
     r.hook("K10_GPS_State", lambda *_: cpu.reg_write(REGS[0], state))
     for state, label in enumerate(("已关闭", "启动中", "搜星中", "已定位")): expect(label)
-    print("ARM: installed Apps and GPS previews, contoured RX/TX digits in all channel display modes, 13 Mooi segments and interleaved TX redraws passed")
+    print("ARM: installed Apps and GPS previews, contoured RX/TX digits in all channel display modes, 13 Mooi segments, L/M/H fixed and inherited TX lengths, independent MIC and interleaved redraws passed")
 
 
 if __name__ == "__main__":

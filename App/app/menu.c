@@ -1015,7 +1015,13 @@ void MENU_AcceptSetting(void)
 #ifdef ENABLE_FEAT_F4HWN
         case MENU_SET_PWR:
             gSetting_set_pwr = gSubMenuSelection;
+#ifdef ENABLE_OLAFI
+            /* Either side can transmit with the shared USER preset. */
+            gFlagResetVfos = true;
+            gVfoConfigureMode = VFO_CONFIGURE;
+#else
             gRequestSaveChannel = 1;
+#endif
             break;
         case MENU_SET_PTT:
             gSetting_set_ptt = gSubMenuSelection;

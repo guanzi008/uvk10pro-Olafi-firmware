@@ -98,9 +98,7 @@ static void olafi_draw_vfo(unsigned v, uint8_t line, bool selected, bool active)
                       vfo->Modulation == MODULATION_AM ? "AM" : "USB";
     const char *code = vfo->pRX->CodeType == CODE_TYPE_CONTINUOUS_TONE ? "CT" :
                        vfo->pRX->CodeType != CODE_TYPE_OFF ? "DCS" : "";
-    static const char power[] = "UL1234MH";
-    const unsigned p = vfo->OUTPUT_POWER < sizeof(power) - 1u ? vfo->OUTPUT_POWER : 0;
-    sprintf(text, "%s %c%c%c %s", mod, power[p],
+    sprintf(text, "%s %c%c%c %s", mod, "LMH"[RADIO_K10PowerLevel(vfo->OUTPUT_POWER)],
             vfo->CHANNEL_BANDWIDTH == BANDWIDTH_WIDE ? 'W' : 'N',
             vfo->FrequencyReverse ? 'R' : ' ', code);
     GUI_DisplaySmallest(text, 32, (line + 2u) * 8u, false, true);
@@ -133,10 +131,18 @@ static void olafi_draw_main(void)
         GUI_DisplaySmallest(gDTMF_InputBox, 2, 25, false, true);
     } else if (gSetting_live_DTMF_decoder && gDTMF_RX_live[0]) {
         GUI_DisplaySmallest(gDTMF_RX_live, 2, 25, false, true);
+    } else if (gCurrentFunction == FUNCTION_TRANSMIT) {
+        const unsigned power = RADIO_K10PowerLevel(gCurrentVfo->OUTPUT_POWER);
+        sprintf(text, "TX %c", "LMH"[power]);
+        GUI_DisplaySmallest(text, 1, 25, false, true);
+        for (unsigned i = 0; i < 3u * (power + 1u); ++i)
+            memset(&gFrameBuffer[3][24u + i*5u], 0x3e, 4);
 #ifdef ENABLE_AUDIO_BAR
-    } else if (gCurrentFunction == FUNCTION_TRANSMIT && gSetting_mic_bar) {
-        center_line = CENTER_LINE_AUDIO_BAR;
-        DrawLevelBar(2, 3, micBars, 25);
+        if (gSetting_mic_bar) {
+            center_line = CENTER_LINE_AUDIO_BAR;
+            GUI_DisplaySmallest("MIC", 72, 25, false, true);
+            olafi_draw_mic_level(3);
+        }
 #endif
     } else if (FUNCTION_IsRx()) {
         /* Mooi's 13-segment geometry, using K10's band-corrected dBm and

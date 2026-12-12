@@ -108,14 +108,27 @@ def check(elf):
     a, b = pointer("gTxVfo"), pointer("gTxVfo") + size
     r.call("RADIO_InitInfo", a, 1000, 14550000)
     r.call("RADIO_InitInfo", b, 1000, 43880000)
+    # Unique synthetic PA drive values per band and L/M/H row. Check the
+    # transmitted register at normal PTT and side-B PTT, without assuming watts.
+    power_offset, = layout(elf.parent, ["offsetof(VFO_Info_t, OUTPUT_POWER)"])
+    for band in range(7):
+        for power in range(3):
+            offset = 0x200a8 + band*16 + power*3
+            r.nor[offset:offset+3] = bytes([20 + band*10 + power])*3
+    store(a + power_offset, 6)  # A fixed medium
+    store(b + power_offset, 0)  # B follows the shared user preset
+    r.call("RADIO_ConfigureSquelchAndOutputPower", a)
     r.call("RADIO_SetupRegisters", 1)
     for side, one_push in ((1,0), (2,1), (3,1)):
+        put("gSetting_set_pwr", side-1, "<B")
+        r.call("RADIO_ConfigureSquelchAndOutputPower", b)
         put("gSetting_set_ptt_session", one_push, "<B")
         store(ee + dw, int(side == 3))
         ticks(side, count=2)
         assert frequency() == 14550000
         ticks(side)
         assert r.byte("gCurrentFunction") == 1 and frequency() == 43880000, side
+        assert regs[0x36] >> 8 == 20 + 5*10 + side-1
         assert pointer("gCurrentVfo") == b and r.cpu.mem_read(ee + tx_sel, 1)[0] == 0
         assert regs[0x30] & 4 and not regs[0x50] & 0x8000
         ticks(side, main=True)  # overlapping main press cannot take over
@@ -130,6 +143,7 @@ def check(elf):
     put("gSetting_set_ptt_session", 0, "<B")
     ticks(main=True)
     assert r.byte("gCurrentFunction") == 1 and frequency() == 14550000
+    assert regs[0x36] >> 8 == 20 + 2*10 + 1
     ticks(2, main=True)
     ticks(2)
     assert r.byte("gCurrentFunction") != 1

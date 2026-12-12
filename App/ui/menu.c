@@ -1278,12 +1278,6 @@ void UI_DisplayMenu(void)
 #endif
         {
 #ifdef ENABLE_K10   /* USER / LOW / MID / HIGH, no watts table */
-#ifdef ENABLE_OLAFI
-            if (gSubMenuSelection == (m == MENU_TXP ? 3 : 2)) {
-                strcpy(String, LCD_STR("HIGH 10W", "高 10W"));
-                break;
-            }
-#endif
             if (m == MENU_SET_PWR) MENU_SET_CHOICES(gSubMenu_SET_PWR);
             else                   MENU_SET_CHOICES(gSubMenu_TXP);
             goto copy_menu_choice;

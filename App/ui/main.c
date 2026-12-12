@@ -812,6 +812,13 @@ static uint8_t log2_approx(unsigned int value) {
 static uint8_t micBars;
 
 #ifdef ENABLE_OLAFI
+static void olafi_draw_mic_level(unsigned line)
+{
+    enum { start = 88 };
+    memset(gFrameBuffer[line] + start, 0, LCD_WIDTH - start);
+    DrawLevelBar(start, line, (micBars + 2u) / 3u, 8);
+}
+
 __attribute__((noinline))
 #endif
 void UI_DisplayAudioBar(void)
@@ -860,14 +867,12 @@ void UI_DisplayAudioBar(void)
         bars = barsList[logLevel];
         micBars = (micBars - bars > 1) ? (micBars - 1) : bars;
 
-        uint8_t *p_line = gFrameBuffer[line];
-        memset(p_line, 0, LCD_WIDTH);
-
-        DrawLevelBar(2, line, micBars, 25);
-
 #ifdef ENABLE_OLAFI
+        olafi_draw_mic_level(line);
         ST7565_BlitLine(line);
 #else
+        memset(gFrameBuffer[line], 0, LCD_WIDTH);
+        DrawLevelBar(2, line, micBars, 25);
         if (gCurrentFunction == FUNCTION_TRANSMIT)
             ST7565_BlitFullScreen();
 #endif

@@ -159,6 +159,10 @@ bool     RADIO_CheckValidChannel(uint16_t channel, bool checkScanList, uint8_t s
 uint16_t RADIO_FindNextChannel(uint16_t ChNum, int8_t Direction, bool bCheckScanList, uint8_t RadioNum);
 void     RADIO_InitInfo(VFO_Info_t *pInfo, const uint16_t ChannelSave, const uint32_t Frequency);
 void     RADIO_ConfigureChannel(const unsigned int VFO, const unsigned int configure);
+#ifdef ENABLE_K10
+/* Index into the stock low/mid/high PA calibration table. */
+uint8_t  RADIO_K10PowerLevel(uint8_t setting);
+#endif
 void     RADIO_ConfigureSquelchAndOutputPower(VFO_Info_t *pInfo);
 void     RADIO_ValidateAndSetCode(FREQ_Config_t *pFreq_Config, uint8_t tmp);
 void     RADIO_ApplyOffset(VFO_Info_t *pInfo);
