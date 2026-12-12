@@ -1,6 +1,7 @@
 /* Dual-VFO layout adapted from losehu ui/main.c for the K10 framebuffer.
  * SPDX-License-Identifier: Apache-2.0 */
 #include "ui/olafi_vfo_icons.inc"
+#include "app/k10_aprs.h"
 
 static void olafi_draw_vfo(unsigned v, uint8_t line, bool selected)
 {
@@ -121,6 +122,8 @@ static void olafi_draw_main(void)
             sprintf(text, "%02u:%02u", local.hour, local.min);
             GUI_DisplaySmallest(text, 106, 25, false, true);
         }
+        if (K10_APRS_TimerEnabled() && !FUNCTION_IsRx())
+            GUI_DisplaySmallest("APRS", 77, 25, false, true);
         if (FUNCTION_IsRx()) {
             const int16_t level = gK10VfoRssi[gEeprom.RX_VFO] + 125;
             for (int16_t i = 0; i < 8 && i * 5 < level; ++i) {

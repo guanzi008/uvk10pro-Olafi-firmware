@@ -13,10 +13,11 @@ Olafi 使用 UV-K10 Pro 的 PY32F071 / BK4829 驱动与原有配置格式，在�
 
 ## 本版操作
 
-Olafi v0.2.0-dev 以 K10 Pro 面板丝印为准。开机后按 **MENU** 进入 losehu 风格的平面设置列表，从「步进频率」开始。左右翻项，MENU 打开或确认，EXIT 返回。中文资源就绪后可在菜单找到「应用列表」「短信」「信令」「卫星跟踪」，以及蓝牙、GPS 位置、APRS 和侧键设置。
+Olafi v0.2.1-dev 的主页使用 K10 Pro 面板键位。短按 **MENU** 进入 F4 分类，例如「应用」「定位蓝牙」「信道」「按键」。左右翻项，MENU 进入或确认，EXIT 逐级返回，再进分类会记住上次选中的项目。「全部」保留 Olafi 原有的编号顺序，开头是 losehu 的「步进频率」。应用列表、短信、信令和卫星跟踪均在「应用」内。
 
 | 主屏按键 | 功能 |
 | --- | --- |
+| 主页左键、右键 | 上一个、下一个已存信道，长按连续切换。频率模式下按步进减、加。 |
 | A/B、V/M、BAND | 切换活动行、信道／频率模式和频段 |
 | 短按 #，再按数字；长按 # | 直接输入频率或信道；锁键 |
 | 0、1、2、3 | FM 广播、静噪等级、K10 APRS、解调模式 |
@@ -25,6 +26,10 @@ Olafi v0.2.0-dev 以 K10 Pro 面板丝印为准。开机后按 **MENU** 进入 l
 | 7、8、9 | 发射功率、频谱、呼叫信道 |
 | 两个侧键和第三侧键 | 在菜单分别配置短按和长按。沿用 K10 三键的硬件检测 |
 | 长按 MENU | 执行「菜单长按」中的设置 |
+
+**APRS 后台位置报告。** 先在主页选好 APRS 的 FM 发射频率、功率和带宽。主屏按 **2** 打开内置 APRS，按 **1** 设置呼号，按 **2** 选择实时 GPS 或已保存位置。按 **5** 输入 **15–3600 秒** 的整数，MENU 保存，EXIT 取消，星号退一位。输入 **0** 并保存即可关闭。在另一信道重新保存会绑定当时的发射频率。此前的 1、5、10、30 分钟设置会自动换算为秒，旧记录缺少功率和带宽，迁移时使用低功率和宽带。重启后重新计满一个周期再发。
+
+退出 APRS 后，主页空闲时中间一行显示 **APRS**。可以切换信道、切换 A/B 或进入普通设置菜单。到期时电台检查当前接收和目标频率，空闲才发送，然后返回原来的 VFO。PTT、通话、扫描、专用 App 或深度休眠会让信标等候。恢复后只发一包，按成功发送的时间计算下一周期。实时 GPS 模式会保持定位模块工作并等有效定位，固定位置模式沿用用户保存的坐标。APRS 收包解码仍在 APRS 页面运行。单独安装的 F4「APRS TX」App 有自己的前台定时器。
 
 **后台短信。** 同频 FM 待机时，主固件接收 losehu 的 52 字节 FFSK 短信，主屏显示未读数。从「短信」打开最近的收件。内存保留最近 10 条收发记录，关机后清空。前台支持编辑、发送与可选自动回执。待机接收不自动发射回执。双守候时只接收当时正在监听的频率。
 
@@ -54,6 +59,8 @@ cmake --preset Olafi
 cmake --build --preset Olafi --parallel
 python3 tools/package_olafi.py --build-apps
 python3 tests/olafi_lcd.py build/Olafi --frames build/Olafi/screens
+python3 tests/k10_aprs_beacon.py build/Olafi
+python3 tests/k10_panel_elf.py build/Olafi/f4hwn.k10.elf
 node tests/olafi_web.mjs build/Olafi/OlafiLCD.bin build/Olafi/apps/olafi_mdc.app build/Olafi/test-tle.bin
 python3 tests/olafi_features.py build/Olafi build/Olafi/test-tle.bin
 python3 tools/package_olafi.py --site build/Olafi/studio --screenshot build/Olafi/screens/olafi-screen.png

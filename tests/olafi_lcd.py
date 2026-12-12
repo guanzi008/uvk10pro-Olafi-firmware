@@ -121,7 +121,24 @@ def check(build, out):
     out.mkdir(parents=True, exist_ok=True)
     png(out / "olafi-screen.png", frame)
 
-    menu = layout(build, ["MENU_R_DCS", "MENU_STEP"])
+    screen.call("MAIN_ProcessKeys", 10, 0, 0)
+    assert screen.byte("gMenuLevel") == 0
+    screen.call("UI_DisplayMenu")
+    png(out / "olafi-categories.png", screen.frame())
+    # Physical PB3/PB4 column keys, including the legacy orientation bit and
+    # skipping empty memories in both directions on the home screen.
+    nav, = layout(build, ["offsetof(__typeof__(gEeprom),SET_NAV)"])
+    matrix = screen.sym["keyboard"]
+    right, left = [screen.cpu.mem_read(matrix + col*5, 1)[0] for col in (3, 2)]
+    screen.nor[0x8006:0x8008] = bytes(2)  # CH4 valid, CH3 empty
+    for orientation in (0,1):
+        screen.cpu.mem_write(ee + nav, bytes([orientation]))
+        for key, held, expected in ((right,0,1), (right,1,3), (left,0,1), (left,1,0)):
+            screen.call("MAIN_ProcessKeys",key,1,held)
+            assert struct.unpack("<H",screen.cpu.mem_read(ee+channel,2))[0] == expected
+    menu = layout(build, ["MENU_R_DCS", "MENU_STEP", "CAT_ALL"])
+    screen.set_byte("gMenuCategory", menu[2])
+    screen.set_byte("gMenuLevel", 1)
     screen.call("UI_MENU_BuildView")
     screen.set_byte("gMenuCursor", 0)
     assert screen.call("UI_MENU_GetCurrentMenuId") == menu[1]

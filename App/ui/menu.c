@@ -485,13 +485,20 @@ uint8_t UI_MENU_GetViewPos(uint8_t id)
 // (ex. SetPwr colle a Power). CAT_ALL n'a pas de liste : il reprend MenuList
 // tel quel, donc ordre et numeros d'origine preserves.
 const char CategoryNames[CAT_COUNT][9] FW_ASSET = {
+#ifdef ENABLE_OLAFI
+    [CAT_APPS] = LCD_LABEL(L_TOOLS, "Tools", "应用"),
+#endif
 #ifdef ENABLE_K10
     [CAT_K10]      = LCD_LABEL(L_GPS_BLE, "GPS/BLE", "定位蓝牙"),
 #endif
     [CAT_CHANNELS] = LCD_LABEL(L_CHANNELS, "Channels", "信道"),
     [CAT_SCAN]     = LCD_LABEL(L_SCAN_ALT185, "Scan", "扫描"),
     [CAT_KEYS]     = LCD_LABEL(L_KEYS_ALT186, "Keys", "按键"),
+#ifdef ENABLE_OLAFI
+    [CAT_POWER]    = LCD_LABEL(L_POWER_ALT187, "Battery", "电源"),
+#else
     [CAT_POWER]    = LCD_LABEL(L_POWER_ALT187, "Power", "电源"),
+#endif
     [CAT_DISPLAY]  = LCD_LABEL(L_DISPLAY, "Display", "显示"),
     [CAT_TIMERS]   = LCD_LABEL(L_TIMERS, "Timers", "定时"),
     [CAT_AUDIO]    = LCD_LABEL(L_AUDIO, "Audio", "声音"),
@@ -505,6 +512,9 @@ const char CategoryNames[CAT_COUNT][9] FW_ASSET = {
 // l'enum (menu.h) : sur un preset qui ne les compile pas, ils ne sont pas
 // references (sinon build KO, ex. preset Custom). Les autres MENU_SET_* sont
 // sous ENABLE_FEAT_F4HWN, garanti par la dependance CMake (App/CMakeLists.txt).
+#ifdef ENABLE_OLAFI
+static const uint8_t CatApps[] = { MENU_OLAFI_APPS, MENU_OLAFI_SMS, MENU_OLAFI_MDC, MENU_OLAFI_SAT };
+#endif
 static const uint8_t CatChannels[] = {
     MENU_STEP, MENU_TXP, MENU_SET_PWR, MENU_R_DCS, MENU_R_CTCS, MENU_T_DCS,
     MENU_T_CTCS, MENU_SFT_D, MENU_OFFSET, MENU_W_N,
@@ -518,6 +528,9 @@ static const uint8_t CatChannels[] = {
 #endif
 };
 static const uint8_t CatScan[]    = {
+    #ifdef ENABLE_NOAA
+    MENU_NOAA_S,
+#endif
     MENU_S_LIST, MENU_S_PRI, MENU_S_PRI_CH_1, MENU_S_PRI_CH_2, MENU_SC_REV,
 #ifdef ENABLE_FEAT_F4HWN_SCAN_FASTER
     MENU_SET_SCN,
@@ -570,7 +583,11 @@ static const uint8_t CatAudio[]   = {
 #endif
 };
 static const uint8_t CatRadio[]   = { MENU_SQL, MENU_STE, MENU_RP_STE, MENU_ROGER, MENU_VOX, MENU_TDR };
-static const uint8_t CatDtmf[]    = { MENU_UPCODE, MENU_DWCODE, MENU_D_ST, MENU_D_PRE, MENU_D_LIVE_DEC };
+static const uint8_t CatDtmf[]    = {
+#ifdef ENABLE_DTMF_CALLING
+    MENU_ANI_ID, MENU_D_RSP, MENU_D_HOLD, MENU_D_DCD, MENU_D_LIST,
+#endif
+    MENU_UPCODE, MENU_DWCODE, MENU_D_ST, MENU_D_PRE, MENU_D_LIVE_DEC };
 #ifdef ENABLE_K10
 static const uint8_t CatK10[]     = { MENU_K10_GPS, MENU_K10_POSITION, MENU_K10_APRS, MENU_K10_BLE, MENU_K10_PROGRAM, MENU_K10_CLOCK, MENU_K10_TZ };
 static const uint8_t CatService[] = { MENU_F_LOCK, MENU_BATCAL, MENU_RESET };
@@ -581,6 +598,9 @@ static const uint8_t CatService[] = { MENU_F_LOCK, MENU_350EN, MENU_BATCAL, MENU
 typedef struct { const uint8_t *ids; uint8_t len; } cat_list_t;
 
 static const cat_list_t CategoryLists[CAT_COUNT] = {
+#ifdef ENABLE_OLAFI
+    [CAT_APPS] = { CatApps, ARRAY_SIZE(CatApps) },
+#endif
 #ifdef ENABLE_K10
     [CAT_K10]      = { CatK10,      ARRAY_SIZE(CatK10)      },
 #endif
@@ -681,7 +701,12 @@ static void UI_MENU_DrawCategories(void)
     const int cur   = gMenuCursor;
 
 #ifdef ENABLE_K10_ZH
-    if (!LCD_IS_ENGLISH) {
+#ifdef ENABLE_OLAFI
+    const bool use_triplet = true;
+#else
+    const bool use_triplet = !LCD_IS_ENGLISH;
+#endif
+    if (use_triplet) {
     char previous[16], following[16];
     FW_ASSETS_STRCPY(previous, CategoryNames, gCatOrder[(cur + count - 1) % count]);
     FW_ASSETS_STRCPY(str, CategoryNames, gCatOrder[cur]);

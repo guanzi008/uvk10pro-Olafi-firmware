@@ -53,13 +53,36 @@ def check(build, catalogue):
     assert mailbox[-3:]==bytes((2,10,10))
     assert mailbox[32:39]==b"<FROM11"
 
-    # Locate Apps by traversing the live flat menu and press MENU.
-    apps,key=layout(build,["MENU_OLAFI_APPS","KEY_MENU"])
-    screen.call("UI_MENU_BuildView")
-    for pos in range(screen.byte("gMenuListCount")):
-        screen.set_byte("gMenuCursor",pos)
-        if screen.call("UI_MENU_GetCurrentMenuId")==apps: break
-    else: raise AssertionError("missing Apps menu")
+    # Enter through the panel, visit every public category, then launch Apps.
+    apps, key, tools, all_items, service, back = layout(build, [
+        "MENU_OLAFI_APPS", "KEY_MENU", "CAT_APPS", "CAT_ALL", "CAT_SERVICE", "KEY_EXIT"])
+    screen.call("RADIO_SelectVfos")
+    screen.call("MAIN_ProcessKeys",key,0,0)
+    assert screen.byte("gMenuLevel")==0
+    groups=list(cpu.mem_read(screen.sym["gCatOrder"],screen.byte("gMenuListCount")))
+    assert groups[0]==tools and groups[-1]==all_items and service not in groups
+    visible=set()
+    for cursor,category in enumerate(groups):
+        screen.set_byte("gMenuCursor",cursor)
+        screen.call("MENU_ProcessKeys",key,1,0)
+        assert screen.byte("gMenuLevel")==1 and screen.byte("gMenuCategory")==category
+        items=set()
+        for pos in range(screen.byte("gMenuListCount")):
+            screen.set_byte("gMenuCursor",pos)
+            items.add(screen.call("UI_MENU_GetCurrentMenuId"))
+        assert items
+        if category==all_items:
+            assert items==visible,(items-visible,visible-items)
+            print(f"Menu: {len(groups)} groups including All, {len(items)} settings/launchers")
+        else:
+            visible.update(items)
+        screen.call("MENU_ProcessKeys",back,1,0)
+        assert screen.byte("gMenuLevel")==0 and screen.byte("gMenuCursor")==cursor
+    screen.set_byte("gMenuCursor",0)
+    screen.call("MENU_ProcessKeys",key,1,0)
+    assert screen.byte("gMenuCursor")==3   # last position in Tools
+    screen.set_byte("gMenuCursor",0)
+    assert screen.call("UI_MENU_GetCurrentMenuId")==apps
     launches=[]
     stub("APP_MenuOpen",lambda slot,*_: launches.append(slot))
     screen.call("MENU_ProcessKeys",key,1,0)

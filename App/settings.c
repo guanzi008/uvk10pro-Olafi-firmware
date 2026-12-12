@@ -192,7 +192,8 @@ void SETTINGS_InitEEPROM(void)
         gEeprom.NOAA_AUTO_SCAN   = (Data[3] <  2) ? Data[3] : false;
     #endif
     gEeprom.KEY_LOCK = (Data[4] & 0x01) != 0;
-#if defined(ENABLE_K10) && !defined(ENABLE_OLAFI)
+#ifdef ENABLE_K10
+    /* PB3/PB4 are physically right/left on every K10 panel. */
     gEeprom.SET_NAV = true;
 #else
     gEeprom.SET_NAV = (Data[4] & 0x40) != 0;

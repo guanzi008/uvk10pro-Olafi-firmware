@@ -16,6 +16,7 @@
 #include "ui/language.h"
 #include <string.h>
 #include "app/k10_gps.h"
+#include "app/k10_aprs.h"
 #include "driver/bk4819.h"
 #include "driver/keyboard.h"
 #include "driver/st7565.h"
@@ -225,7 +226,7 @@ static void drain(void)
 void K10_GPS_SetEnabled(bool on)
 {
     gSetting_k10_gps = on;
-    apply(on);
+    K10_GPS_Service10ms();
 }
 
 K10_GpsState K10_GPS_State(void)
@@ -314,9 +315,9 @@ bool K10_GPS_Epoch(uint32_t *t)
 void K10_GPS_Service10ms(void)
 {
 #ifdef ENABLE_FEAT_F4HWN_SLEEP
-    apply(pagePower || (gSetting_k10_gps && !gWakeUp));      /* follows the menu / side-key setting, off in deep sleep */
+    apply(pagePower || ((gSetting_k10_gps || K10_APRS_NeedsGPS()) && !gWakeUp));      /* follows the menu / side-key setting, off in deep sleep */
 #else
-    apply(pagePower || gSetting_k10_gps);      /* follows the menu / side-key setting */
+    apply(pagePower || gSetting_k10_gps || K10_APRS_NeedsGPS());      /* follows the menu / side-key setting */
 #endif
     if (gApplied) {
         if (bootTicks && --bootTicks == 0) {

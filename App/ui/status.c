@@ -416,6 +416,11 @@ void UI_DisplayStatus()
 
 #ifdef ENABLE_FEAT_F4HWN_MENU_CAT
     if (gScreenToDisplay == DISPLAY_MENU) {
+#ifdef ENABLE_OLAFI
+        /* The seven-pixel status line uses the ASCII label in both languages. */
+        const char *text = gMenuLevel == MENU_LEVEL_CAT ? "MENU" : CategoryNames[gMenuCategory];
+        const uint8_t n = strlen(text);
+#else
         // "MENU" at category level, otherwise the uppercased category name.
         char text[sizeof(CategoryNames[0])];   // longest label ("Channels") + NUL
         uint8_t n = 0;
@@ -435,6 +440,7 @@ void UI_DisplayStatus()
         // Preserve punctuation such as the slash in GPS/BLE.
         for (; text[n] != '\0'; n++)
             if (text[n] >= 'a' && text[n] <= 'z') text[n] -= 'a' - 'A';
+#endif
 
         // Clear through the last pixel of the three-letter receiver-mode bitmap.
         memset(line, 0, 36u);

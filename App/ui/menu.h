@@ -189,6 +189,9 @@ enum
 #ifdef ENABLE_FEAT_F4HWN_MENU_CAT
 // Categories (niveau 1) — l'ordre = ordre d'affichage de l'ecran des categories.
 enum {
+#ifdef ENABLE_OLAFI
+    CAT_APPS,
+#endif
 #ifdef ENABLE_K10
     CAT_K10,       // GPS / BLE / clock, first on the K10
 #endif

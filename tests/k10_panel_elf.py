@@ -145,7 +145,7 @@ def check(path):
 
     # Official CPS 0.56 declares only the fixed header, unlike the compact client.
     r.cpu.mem_map(0x40020000, 4096)
-    r.cpu.mem_write(r.sym["gOn.lto_priv.0"], b"\x01")
+    r.cpu.mem_write(r.sym[next(name for name in r.sym if name == "gOn" or name == "gOn.lto_priv.0")], b"\x01")
     cursor = 0
     def receive(cmd, declared, payload):
         nonlocal cursor

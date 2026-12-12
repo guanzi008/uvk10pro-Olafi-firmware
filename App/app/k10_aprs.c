@@ -31,24 +31,36 @@
 struct profile {
     uint8_t version, saved;
     char call[7], lat[9], lon[10];
-    uint8_t interval;
+    uint8_t power, bandwidth;  /* v2 stored the interval index in power */
+    uint16_t seconds;
     uint32_t frequency;
 };
 
+_Static_assert(sizeof(struct profile) == 36, "APRS settings must fit existing records");
 static struct profile profile;
 static const uint8_t minutes[] = {0, 1, 5, 10, 30};
-static uint32_t last_beacon;
+static uint32_t last_beacon, last_attempt;
+
+bool K10_APRS_TimerEnabled(void) { return profile.seconds != 0; }
+bool K10_APRS_NeedsGPS(void) { return profile.seconds && !profile.saved; }
 
 static void load_profile(void)
 {
-    if (profile.version == 2)
+    if (profile.version == 3)
         return;
     PY25Q16_ReadBuffer(PROFILE_ADDR, &profile, sizeof(profile));
-    if (profile.version != 1 && profile.version != 2)
+    if (profile.version < 1 || profile.version > 3)
         memset(&profile, 0, sizeof(profile));
-    if (profile.version != 2 || profile.interval >= sizeof(minutes))
-        profile.interval = 0;
-    profile.version = 2;
+    if (profile.version != 3) {
+        profile.seconds = profile.version == 2 && profile.power < sizeof(minutes)
+                        ? minutes[profile.power] * 60u : 0;
+        profile.power = OUTPUT_POWER_LOW1;
+        profile.bandwidth = BANDWIDTH_WIDE;
+    }
+    if (profile.seconds < 15 || profile.seconds > 3600 ||
+        profile.power > OUTPUT_POWER_HIGH || profile.bandwidth > BANDWIDTH_NARROW)
+        profile.seconds = 0;
+    profile.version = 3;
     profile.saved = profile.saved == 1;
     profile.call[6] = profile.lat[8] = profile.lon[9] = 0;
     for (unsigned i = 0; profile.call[i]; i++)
@@ -60,7 +72,7 @@ static void load_profile(void)
         profile.saved = 0;
         profile.lat[0] = profile.lon[0] = 0;
     }
-    last_beacon = SCHEDULER_GetTick10ms();
+    last_attempt = last_beacon = SCHEDULER_GetTick10ms();
 }
 
 static void save_profile(void)
@@ -102,9 +114,7 @@ static const char *transmit(const uint8_t *frame, unsigned len)
     }
     BK4819_EnterTxMute();
     BK4819_ToggleGpioOut(BK4819_GPIO1_PIN29_PA_ENABLE, false);
-    RADIO_SetupRegisters(true);
-    BK4819_SetAF(BK4819_AF_FM);
-    return LCD_STR("Packet sent", "已发送");
+    return NULL; /* Success. The caller owns the periodic deadline. */
 #endif
 }
 
@@ -126,37 +136,131 @@ static const char *send_position(const struct profile *p)
     return transmit(frame, sizeof(frame));
 }
 
-/* Called from the cooperative main loop, or from the APRS receiver between
- * packets. Retain the frequency selected when the timer was armed. */
+static bool panel_idle(void)
+{
+    return KEYBOARD_GetKey() == KEY_INVALID && !KEYBOARD_K10ExtraKey() && !KEYBOARD_K10BeaconDown();
+}
+
+/* Shared deadline for the main loop and the foreground APRS receiver. */
 static const char *beacon_due(bool in_page)
 {
     load_profile();
     uint32_t now = SCHEDULER_GetTick10ms();
-    if (!profile.interval || now - last_beacon < minutes[profile.interval] * 6000u)
-        return NULL;
-    if (!gTxVfo || !gTxVfo->pTX || gTxVfo != gRxVfo || gTxVfo != gCurrentVfo ||
-        gTxVfo->pTX->Frequency != profile.frequency ||
-        gScanStateDir != SCAN_OFF || gMonitor || SCANNER_IsScanning() ||
+    if (!profile.seconds || now - last_beacon < profile.seconds * 100u ||
+        now - last_attempt < 500u || !gTxVfo || !gRxVfo || !gCurrentVfo ||
+        !profile.call[0] || (K10_APRS_NeedsGPS() && !K10_GPS_HasFix()) ||
+        gScanStateDir != SCAN_OFF || gMonitor || gCssBackgroundScan || SCANNER_IsScanning() ||
         SerialConfigInProgress() || gPttIsPressed ||
 #ifdef ENABLE_DTMF_CALLING
         gSetting_KILLED ||
 #endif
-        (!in_page && (g_SquelchLost || gScreenToDisplay != DISPLAY_MAIN ||
+#ifdef ENABLE_FEAT_F4HWN_SLEEP
+        gWakeUp ||
+#endif
+        (!in_page && (g_SquelchLost ||
+         (gScreenToDisplay != DISPLAY_MAIN && gScreenToDisplay != DISPLAY_MENU) ||
          (gCurrentFunction != FUNCTION_FOREGROUND &&
           (gCurrentFunction != FUNCTION_POWER_SAVE || gRxIdleMode)))))
         return NULL;
-    if (KEYBOARD_GetKey() != KEY_INVALID || (BK4819_ReadRegister(BK4819_REG_0C) & 2))
+    if (!panel_idle() || (BK4819_ReadRegister(BK4819_REG_0C) & 2))
         return NULL;
-    last_beacon = now;
-    const char *status = send_position(&profile);
-    if (!in_page)
-        RADIO_SetupRegisters(true);
+    last_attempt = now;
+    if (TX_freq_check(profile.frequency)) return NULL;
+
+    /* Use a private simplex VFO for carrier sensing and TX. Neither A/B nor
+     * its persisted channel/offset is edited, even when dual watch is active. */
+    VFO_Info_t packet = {0};
+    VFO_Info_t *rx = gRxVfo, *tx = gTxVfo, *current = gCurrentVfo;
+    const int16_t rssi_offset = gK10RssiOffset;
+    packet.CHANNEL_SAVE = FREQ_CHANNEL_FIRST;
+    packet.Band = FREQUENCY_GetBand(profile.frequency);
+    packet.pRX = packet.pTX = &packet.freq_config_RX;
+    packet.pTX->Frequency = profile.frequency;
+    packet.Modulation = MODULATION_FM;
+    packet.OUTPUT_POWER = profile.power;
+    packet.CHANNEL_BANDWIDTH = profile.bandwidth;
+    packet.BUSY_CHANNEL_LOCK = true;
+    RADIO_ConfigureSquelchAndOutputPower(&packet);
+    gRxVfo = gTxVfo = gCurrentVfo = &packet;
+    RADIO_SetupRegisters(false);
+    SYSTEM_DelayMs(80);
+    const char *status = NULL;
+    if (!(BK4819_ReadRegister(BK4819_REG_0C) & 2) && panel_idle()) {
+        status = send_position(&profile);
+        if (!status) {
+            last_beacon = SCHEDULER_GetTick10ms();
+            status = LCD_STR("Packet sent", "已发送");
+        }
+    }
+    gRxVfo = rx;
+    gTxVfo = tx;
+    gCurrentVfo = current;
+    gK10RssiOffset = rssi_offset;
+    RADIO_SetupRegisters(true);
+    if (in_page) BK4819_SetAF(BK4819_AF_FM);
     return status;
 }
 
 void K10_APRS_Service(void)
 {
     (void)beacon_due(false);
+}
+
+static KEY_Code_t editor_key(KEY_Code_t *last)
+{
+    KEY_Code_t key;
+    do {
+        SYSTEM_DelayMs(10);
+        K10_GPS_Service10ms();
+        key = KEYBOARD_GetKey();
+        if (key == KEY_INVALID) *last = key;
+    } while (key == *last);
+    *last = key;
+    return key;
+}
+
+static __attribute__((noinline)) const char *edit_interval(void)
+{
+    KEY_Code_t last = KEYBOARD_GetKey();
+    unsigned seconds = profile.seconds;
+    bool replace = true;
+    for (;;) {
+        char line[24];
+        UI_DisplayClear();
+        UI_PrintStringSmallBold(LCD_STR("Beacon seconds", "信标间隔"), 0, 127, 0);
+        sprintf(line, "%u s", seconds);
+        UI_PrintStringSmallNormal(line, 1, 0, 2);
+        sprintf(line, "TX %u.%05u", gTxVfo->pTX->Frequency / 100000u,
+                gTxVfo->pTX->Frequency % 100000u);
+        GUI_DisplaySmallest(line, 59, 18, false, true);
+        UI_PrintStringSmallNormal(LCD_STR("0=OFF  15-3600 s", "0关闭 15-3600秒"), 0, 127, 4);
+        UI_PrintStringSmallNormal(LCD_STR("MENU:OK  *:DEL", "MENU保存 *删除"), 0, 127, 6);
+        ST7565_BlitFullScreen();
+        KEY_Code_t key = editor_key(&last);
+        if (key == KEY_EXIT) return LCD_STR("Listening", "接收中");
+        if (key == KEY_MENU && (!seconds || (seconds >= 15 && seconds <= 3600))) {
+            if (seconds && !profile.call[0]) return LCD_STR("Set callsign (1)", "按1设置呼号");
+            if (seconds && (TX_freq_check(gTxVfo->pTX->Frequency) ||
+                            gTxVfo->Modulation != MODULATION_FM)) return LCD_STR("TX denied", "发射受限");
+            profile.seconds = seconds;
+            profile.frequency = gTxVfo->pTX->Frequency;
+            profile.power = gTxVfo->OUTPUT_POWER;
+            if (profile.power == OUTPUT_POWER_USER)
+                profile.power = gSetting_set_pwr == 2 ? OUTPUT_POWER_HIGH :
+                                gSetting_set_pwr == 1 ? OUTPUT_POWER_MID : OUTPUT_POWER_LOW1;
+            profile.bandwidth = gTxVfo->CHANNEL_BANDWIDTH;
+            last_attempt = last_beacon = SCHEDULER_GetTick10ms();
+            save_profile();
+            return seconds ? LCD_STR("Beacon timer on", "定时发送") : LCD_STR("Beacon timer off", "定时关闭");
+        }
+        if (key <= KEY_9 && (replace || seconds < 1000)) {
+            seconds = (replace ? 0 : seconds * 10) + key;
+            replace = false;
+        } else if (key == KEY_STAR) {
+            seconds /= 10;
+            replace = false;
+        }
+    }
 }
 
 static const char *edit_position(void)
@@ -181,14 +285,7 @@ static const char *edit_position(void)
         GUI_DisplaySmallest("* GPS  # N/S E/W", 64, 20, false, true);
         UI_PrintStringSmallNormal(hint, 0, 127, 6);
         ST7565_BlitFullScreen();
-        KEY_Code_t key;
-        do {
-            SYSTEM_DelayMs(10);
-            K10_GPS_Service10ms();
-            key = KEYBOARD_GetKey();
-            if (key == KEY_INVALID) previous = key;
-        } while (key == previous);
-        previous = key;
+        KEY_Code_t key = editor_key(&previous);
         if (key == KEY_EXIT) return LCD_STR("Listening", "接收中");
         if (key == KEY_MENU) {
             int32_t la, lo;
@@ -226,8 +323,8 @@ static void show(const struct profile *p, const struct aprs_packet *pkt, unsigne
     UI_StatusClear();
     sprintf(line, "APRS %s  %s", p->saved ? "MEM" : "GPS", p->call);
     GUI_DisplaySmallest(line, 2, 1, true, true);
-    sprintf(line, "5:%um", minutes[p->interval]);
-    GUI_DisplaySmallest(line, 95, 1, true, true);
+    sprintf(line, "5:%us", p->seconds);
+    GUI_DisplaySmallest(line, 89, 1, true, true);
     ST7565_BlitStatusLine();
     ZH_Draw(status, 2, 0, 1, 6);
     ZH_Draw(pkt->sender, 2, 0, 16, 6);
@@ -242,8 +339,8 @@ static void show(const struct profile *p, const struct aprs_packet *pkt, unsigne
     {
     sprintf(line, "%s %s", p->saved ? "SAVED" : "GPS", p->call);
     UI_PrintStringSmallBold(line, 0, 0, 0);
-    sprintf(line, "5:%um", minutes[p->interval]);
-    GUI_DisplaySmallest(line, 98, 1, false, true);
+    sprintf(line, "5:%us", p->seconds);
+    GUI_DisplaySmallest(line, 89, 1, false, true);
     UI_PrintStringSmallNormal(status, 0, 127, 1);
     UI_PrintStringSmallBold(pkt->sender, 0, 127, 2);
     for (unsigned i = 0; i < 2; i++) {
@@ -316,15 +413,7 @@ static bool edit_text(const char *title, char *text, unsigned limit, const char 
         UI_PrintStringSmallNormal(action, 0, 127, 6);
     }
         ST7565_BlitFullScreen();
-        KEY_Code_t key;
-        do {
-            SYSTEM_DelayMs(10);
-            K10_GPS_Service10ms();
-            key = KEYBOARD_GetKey();
-            if (key == KEY_INVALID)
-                last = key;
-        } while (key == last);
-        last = key;
+        KEY_Code_t key = editor_key(&last);
         if (key == KEY_EXIT)
             return false;
         if (key == KEY_MENU && n)
@@ -445,16 +534,14 @@ void K10_APRS_Page(void)
                 }
             }
             if (key == KEY_3) status = edit_position();
-            if (key == KEY_5) {
-                profile.interval = (profile.interval + 1) % sizeof(minutes);
-                profile.frequency = gTxVfo->pTX->Frequency;
-                last_beacon = now;
-                save_profile();
-                status = profile.interval ? LCD_STR("Beacon timer on", "定时发送") :
-                                            LCD_STR("Beacon timer off", "定时关闭");
-            }
+            if (key == KEY_5) status = edit_interval();
             if (key == KEY_PTT)
                 status = send_position(&profile);
+            if (!status) {
+                status = LCD_STR("Packet sent", "已发送");
+                RADIO_SetupRegisters(true);
+                BK4819_SetAF(BK4819_AF_FM);
+            }
             show(&profile, &packet, offset, status);
             key = KEYBOARD_GetKey();
         }

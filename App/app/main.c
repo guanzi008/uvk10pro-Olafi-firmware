@@ -872,17 +872,9 @@ static void MAIN_Key_MENU(bool bKeyPressed, bool bKeyHeld)
             gScanMixEditorActive = false;
             gRequestDisplayScreen = DISPLAY_MENU;
 #ifdef ENABLE_FEAT_F4HWN_MENU_CAT
-#ifdef ENABLE_OLAFI
-            gMenuCategory = CAT_ALL;
-            gMenuLevel = MENU_LEVEL_ITEMS;
-            UI_MENU_BuildView();
-            if (gMenuCursor >= gMenuListCount)
-                gMenuCursor = 0;
-#else
             gMenuLevel  = MENU_LEVEL_CAT;
             UI_MENU_BuildCategoryScreen();
             gMenuCursor = (gMenuCatCursor < gMenuListCount) ? gMenuCatCursor : 0;
-#endif
 #endif
             #ifdef ENABLE_VOICE
                 gAnotherVoiceID   = VOICE_ID_MENU;
@@ -996,9 +988,11 @@ static void MAIN_Key_STAR(bool bKeyPressed, bool bKeyHeld)
 
 static void MAIN_Key_UP_DOWN(bool bKeyPressed, bool bKeyHeld, int8_t Direction)
 {
+#ifndef ENABLE_K10
     if (!gEeprom.SET_NAV) {
         Direction = -Direction;
     }
+#endif
 
 #ifdef ENABLE_FEAT_F4HWN // Set Squelch F + UP or Down
     if(gWasFKeyPressed) {
