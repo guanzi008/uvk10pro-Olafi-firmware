@@ -23,7 +23,10 @@
 #ifdef ENABLE_OLAFI
 #include "app/k10_aprs.h"
 #include "app/k10_aprs_modem.h"
+#include "apps/aprs_history.h"
+#include "driver/k10_ble.h"
 static void *rx_session;
+static bool studio_can_exit;
 #endif
 #ifdef ENABLE_K10
 #include "driver/si4732.h"
@@ -141,7 +144,7 @@ _Static_assert(APP_SLOT_COUNT <= APP_SLOT_CEILING &&
 enum {
     APP_AVAILABLE_CAPS = APP_CAP_CFG_PROXY
 #ifdef ENABLE_OLAFI
-                       | APP_CAP_OLAFI_APRS | APP_CAP_RX_SESSION | APP_CAP_APRS_MODEM
+                       | APP_CAP_OLAFI_APRS | APP_CAP_RX_SESSION | APP_CAP_APRS_MODEM | APP_CAP_APRS_TRACK
 #endif
 #ifdef ENABLE_K10_ZH
                        | APP_CAP_K10_ZH | APP_CAP_UI_LANGUAGE | APP_CAP_SYSINFO_COLLECT
@@ -248,6 +251,23 @@ static void app_backlight_update(void)
 
 static void app_journal_config(void);
 
+#if defined(ENABLE_OLAFI) && defined(ENABLE_USB)
+/* Peek at the newest complete Studio hello, including a wrapped USB ring.
+ * The main loop must consume it only AFTER returning overlay RAM to the
+ * NOR driver. Never run the slot erase/write handlers on the app stack. */
+static bool studio_hello(void)
+{
+    uint8_t end=VCP_RxBufPointer;
+    if ((uint8_t)(end-VCP_ReadIndex)<24) return false;
+    uint8_t packet[24];
+    for (unsigned i=0; i<sizeof packet; ++i)
+        packet[i]=VCP_RxBuf[(uint8_t)(end-24+i)];
+    return !memcmp(packet,"\xab\xcd\x10\x00\xbc\x02\x0c\x00",8) &&
+           packet[22]==0xdc && packet[23]==0xba &&
+           K10_BLE_Crc8408(packet+4,16)==(packet[20] | packet[21]<<8);
+}
+#endif
+
 static uint8_t app_get_key(void)
 {
 #ifdef ENABLE_FEAT_F4HWN_K5VIEWER
@@ -258,6 +278,12 @@ static uint8_t app_get_key(void)
     /* Every app polls keys: log a config cfg_save held back (see below). */
     app_journal_config();
 #ifdef ENABLE_OLAFI
+#ifdef ENABLE_USB
+    if (studio_can_exit && studio_hello()) {
+        gAppVfoExit=true;
+        return APP_KEY_EXIT;
+    }
+#endif
     static uint32_t gps_tick;
     uint32_t tick=SCHEDULER_GetTick10ms();
     if (gps_tick!=tick) { gps_tick=tick; K10_GPS_Service10ms(); }
@@ -918,6 +944,45 @@ static uint32_t app_ticks_ms(void)
 {
     return SCHEDULER_GetTick10ms() * 10u;
 }
+
+#ifdef ENABLE_OLAFI
+/* Both demodulators supply complete FCS-checked UI frames, 18..330 bytes. */
+static unsigned aprs_push(void *session, unsigned count, const uint8_t *body, uint16_t n)
+{
+    struct aprs_session *s=session;
+    frame_t **history=s->history;
+    uint8_t *arena=s->arena;
+    frame_t *f=history[0];
+    /* The menu and decoder share a 16 KiB MCU. Append into a bounded
+     * halfword-aligned ring instead of reserving five maximum packets.
+     * Drop overlapping frames and all older entries, never truncate a valid frame. */
+    uint8_t *pool=arena;
+    unsigned off=count ? (unsigned)((uint8_t *)f-pool)+sizeof(*f)+((f->len+1u)&~1u) : 0;
+    unsigned size=sizeof(*f)+n;
+    if(off+size>HISTORY_BYTES) off=0;
+    f=(frame_t *)(pool+off);
+    unsigned keep=0;
+    while(keep<count && keep<HISTORY-1u){
+        frame_t *old=history[keep];
+        unsigned pos=(unsigned)((uint8_t *)old-pool);
+        if(pos<off+size && off<pos+sizeof(*old)+old->len) break;
+        keep++;
+    }
+    count=keep+1;
+    while(keep){
+        s->received[keep]=s->received[keep-1u];
+        history[keep]=history[keep-1u];
+        keep--;
+    }
+    s->received[0]=app_ticks_ms();
+    history[0]=f;
+    memcpy(f->buf,body,n);
+    f->len=n;
+    f->rssi=app_rssi_dbm();              /* capture while the carrier is still up */
+    return count;
+}
+
+#endif
 
 static uint32_t app_rand32(void)
 {
@@ -1723,6 +1788,9 @@ static const app_api_t app_api = {
     .aprs_stage = K10_APRS_StagePosition,
     .rx_session = &rx_session,
     .aprs_sample = aprs_receive_sample,
+    .aprs_push = aprs_push,
+    .aprs_point = aprs_point,
+    .aprs_sender = aprs_sender,
     .sms_history = &gOlafiMailbox,
     .orbit_read = app_orbit_read,
     .orbit_op = orbit_operation,
@@ -1789,6 +1857,13 @@ static void app_cfg_commit(uint8_t slot, const char *name)
     }
     PY25Q16_InvalidateCache();
 }
+
+#ifdef ENABLE_OLAFI
+static bool app_is_receiver(const app_header_t *h)
+{
+    return app_name_is(h->name,"APRS RX") || app_name_is(h->name,"GeoNav");
+}
+#endif
 
 static uint8_t app_launch(uint8_t slot, const app_header_t *h)
 {
@@ -1892,8 +1967,12 @@ static uint8_t app_launch(uint8_t slot, const app_header_t *h)
 
     app_entry_t entry = (app_entry_t)(((uint32_t)ws + h->entry_off) | 1u);
     app_cyc_base = APP_CYC_DIAGNOSTIC_START - SCHEDULER_Cycles();
+#ifdef ENABLE_OLAFI
+    studio_can_exit=app_is_receiver(h);
+#endif
     entry(&app_api);
 #ifdef ENABLE_OLAFI
+    studio_can_exit=false;
     if (broadcast) {
         K10_RgbState(K10_RGB_BROADCAST, false);
         BACKLIGHT_TurnOn();
@@ -2001,7 +2080,7 @@ uint8_t APP_LaunchOverlay(uint8_t slot)
         }
 #endif
         rc = app_launch(slot, &h);
-        if (rc != APP_OK || !app_state.handoff_next)
+        if (rc != APP_OK || gAppVfoExit || !app_state.handoff_next)
             return rc;
         slot = app_state.handoff_next - 1u;
         fast_hops = SCHEDULER_GetTick10ms() - started < APP_HANDOFF_FAST_10MS ? fast_hops + 1u : 0u;
@@ -2100,6 +2179,11 @@ uint8_t APP_ResumeOverlay(void)
     app_journal_write(APP_JOURNAL_IDLE, app_state.cfg_buf, 0u, 0u);
     if (!valid)
         return 0xFFu;
+#ifdef ENABLE_OLAFI
+    /* RX history is volatile. Do not restart a blocking receiver or a
+     * stale navigation handoff after power cycling for a firmware upgrade. */
+    if (app_is_receiver(&h)) return 0xFFu;
+#endif
     app_state.handoff_resume = hand;
     return slot;
 }

@@ -129,6 +129,48 @@ unsigned aprs_receive_sample(struct aprs_demodulator *rx, int16_t sample, struct
 
 bool aprs_call_char(char c) { return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'); }
 
+/* Read both the saved point and the on-air DDMM.hhN/DDDMM.hhE form.
+ * The separator is NUL in the saved profile and a symbol table on air. */
+bool aprs_point(const char *q, int32_t *lat, int32_t *lon)
+{
+    for (unsigned h=0; h<2; h++, q+=9) {
+        unsigned deg=0, v=0;
+        for (unsigned k=0; k<7+h; k++) {
+            if (k==2+h) { deg=v; v=0; }
+            if (k==4+h && q[k]=='.') continue;
+            unsigned digit=(unsigned)(q[k]-'0');
+            if (digit>9 || k==4+h) return false;
+            v=v*10+digit;
+        }
+        int32_t cas=(deg*6000+v)*60;
+        if (v>=6000 || cas>(32400000L<<h)) return false;
+        if (q[7+h]==('S'+4*h)) cas=-cas;
+        else if (q[7+h]!=('N'-9*h)) return false;
+        *(h ? lon : lat)=cas;
+    }
+    return true;
+}
+
+bool aprs_sender(char *sender, const uint8_t *f)
+{
+    unsigned k = 0;
+    while (k < 6 && f[7 + k] != (' ' << 1)) {
+        sender[k] = f[7 + k] >> 1;
+        k++;
+    }
+    if (!k)
+        return false;
+    unsigned ssid = (f[13] >> 1) & 15;
+    if (ssid) {
+        sender[k++] = '-';
+        if (ssid >= 10)
+            sender[k++] = '1';
+        sender[k++] = '0' + ssid % 10;
+    }
+    sender[k] = 0;
+    return true;
+}
+
 bool aprs_unpack(struct aprs_packet *out, const uint8_t *f, unsigned n)
 {
     if (n < 19 || n > APRS_FRAME_MAX ||
@@ -147,22 +189,8 @@ bool aprs_unpack(struct aprs_packet *out, const uint8_t *f, unsigned n)
     } while (!(f[pos - 1] & 1));
     if (f[pos++] != 3 || f[pos++] != 0xf0)
         return false;
+    if (!aprs_sender(out->sender, f)) return false;
     unsigned k = 0;
-    while (k < 6 && f[7 + k] != (' ' << 1)) {
-        out->sender[k] = f[7 + k] >> 1;
-        k++;
-    }
-    if (!k)
-        return false;
-    unsigned ssid = (f[13] >> 1) & 15;
-    if (ssid) {
-        out->sender[k++] = '-';
-        if (ssid >= 10)
-            out->sender[k++] = '1';
-        out->sender[k++] = '0' + ssid % 10;
-    }
-    out->sender[k] = 0;
-    k = 0;
     while (pos < n - 2 && k < sizeof(out->text) - 1) {
         char c = f[pos++];
         out->text[k++] = c >= 32 && c <= 126 ? c : '.';

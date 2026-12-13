@@ -38,7 +38,7 @@ def setup(build, apps, audio=None):
     dest = int.from_bytes(data[52:56], "little")
     for name in ("app_audio_path", "app_backlight_update", "app_set_af", "SYSTEM_DelayMs",
                  "app_battery_sample", "app_af_capture_open", "app_af_capture_close",
-                 "app_draw_battery", "ST7565_BlitScreen", "RADIO_SetupRegisters",
+                 "ST7565_BlitScreen", "RADIO_SetupRegisters",
                  "BK4819_ReadRegister", "BK4819_WriteRegister", "app_backlight_on",
                  "app_serial_flush"):
         if name in r.sym:
@@ -113,6 +113,7 @@ def check(build, fix):
             for i,body in enumerate([packet.replace(address(b"TEST01",1),address(b"NEW",1)),packet]):
                 cpu.mem_write(history+4*i,struct.pack("<I",frame+80*i))
                 cpu.mem_write(frame+80*i, struct.pack("<Hh",len(body),-93-i)+body)
+            cpu.mem_write(history+796,struct.pack("<II",now,now-50))
             cpu.mem_write(state+3,b"\2\1")
             cpu.mem_write(state+12,struct.pack("<HHH",1,0,123))
         if len(launches) in (3,5) and k==19:
@@ -159,12 +160,16 @@ def check(build, fix):
     size=int.from_bytes(raw[8:12],"little")
     cpu.mem_write(dest,raw[64:64+size].ljust(4096,bytes(1)))
     cpu.ctl_remove_cache(dest, dest+4096)
-    history, arena = SCRATCH+400, SCRATCH+460
-    for off, ptr in [(20,r.sym["app_api"]), (28,history), (32,SCRATCH+424), (36,arena)]:
+    history, arena = SCRATCH+400, SCRATCH+420
+    for off, ptr in [(20,r.sym["app_api"]), (28,history), (32,SCRATCH+360)]:
         cpu.mem_write(state+off,struct.pack("<I",ptr))
     cpu.mem_write(history,struct.pack("<I",arena))
     expected = []
+    times=[]
     for number,n in enumerate([45,46,47,48,49]*5+[330,330,330,327,45,46]*4,1):
+        now+=1000
+        cpu.mem_write(r.sym["gGlobalSysTickCounter"],struct.pack("<I",now//10))
+        times.insert(0,now)
         body = packet[:16]+bytes([number])*(n-16)
         for crc in (0,0xf0b8,0xf0b8):
             slicer = bytearray(23)
@@ -177,23 +182,28 @@ def check(build, fix):
         count=cpu.mem_read(state+3,1)[0]
         assert 1<=count<=5 and (number>25 or count==min(number,5))
         for i in range(count):
+            assert word(history+796+4*i)==times[i]
             frame = word(history+4*i)
             assert frame%2==0 and arena<=frame<=arena+768-4-len(expected[i])
             assert cpu.mem_read(frame+4,len(expected[i]))==expected[i]
 
 
-def afsk(frame, corrupt=False):
-    """Generate Bell 202 audio, including NRZI, stuffing and X.25 FCS."""
-    import math
+def fcs(frame):
     crc=0xffff
     for byte in frame:
         crc^=byte
         for _ in range(8):
             crc=(crc>>1)^(0x8408 if crc&1 else 0)
+    return crc^0xffff
+
+
+def afsk(frame, corrupt=False):
+    """Generate Bell 202 audio, including NRZI, stuffing and X.25 FCS."""
+    import math
     flag=[0,1,1,1,1,1,1,0]
     bits=flag*20
     ones=0
-    for byte in frame+struct.pack("<H",crc^0xffff^int(corrupt)):
+    for byte in frame+struct.pack("<H",fcs(frame)^int(corrupt)):
         for i in range(8):
             bit=(byte>>i)&1
             bits.append(bit)
@@ -229,9 +239,24 @@ def tracking(build):
     first=frame(info=b"!3113.82N/12128.42E>Old")+b"\x00\x00"
     frames=[frame(b"OTHER"),frame(ssid=1),frame(info=b"!3161.00N/12130.00E>Bad"),
             frame(info=b">text"),frame(),frame(info=b"=3117.00N/12132.00E>BadCRC"),
-            frame(dest=b"311TP0",info=bytes([96,49,58,78,29,30,31,62,47])),frame(b"NEW")]
+            frame(dest=b"311TP0",info=bytes([96,49,58,78,29,30,31,62,47])),frame(b"ABC123",15),
+            frame(dest=b"311TP0",info=bytes([96,49,58,78,29,30,31,62,47]))]
     with Path("App/apps/aprsrx/aprsrx.elf").open("rb") as stream:
         state=ELFFile(stream).get_section_by_name(".symtab").get_symbol_by_name("g")[0]["st_value"]
+    labels={}
+    def tiny(cpu,addr,size,data):
+        if r.byte("gAppLastSlot")==1 and cpu.reg_read(REGS[3]):
+            x=cpu.reg_read(REGS[1])
+            label=bytes(cpu.mem_read(cpu.reg_read(REGS[0]),12)).split(b"\0")[0]
+            labels[x]=label
+            assert x+len(label)*4 <= {0:10,10:48,48:62,62:83}[x],(x,label)
+    a=r.sym["GUI_DisplaySmallest"]&~1
+    cpu.hook_add(UC_HOOK_CODE,tiny,begin=a,end=a)
+    key_steps=iter([(11,b"TEST01-9"),(11,b"ABC123-15"),(19,b"ABC123-15"),
+                    (12,b"ABC123-15"),(19,b"TEST01-9"),(12,b"TEST01-9"),
+                    (19,b"OTHER-9"),(12,b"OTHER-9"),(19,b"TEST01-1"),
+                    (12,b"TEST01-1"),(19,b"ABC123-15"),(12,b"ABC123-15"),
+                    (19,b"TEST01-9"),(13,b"TEST01-9")])
     started=returned=step=0
     screens=[]
     handoffs=[]
@@ -245,6 +270,7 @@ def tracking(build):
             if not started:
                 history=word(state+28)
                 cpu.mem_write(word(history),struct.pack("<Hh",len(first),-93)+first)
+                cpu.mem_write(history+796,struct.pack("<I",now))
                 cpu.mem_write(state+3,b"\1\0")
                 cpu.mem_write(state+16,b"\1\0")
                 started=1
@@ -252,17 +278,31 @@ def tracking(build):
             if not screens: return 10
             returned+=1
             if returned==1:
-                assert cpu.mem_read(state+3,2)==b"\5\1"
-                assert cpu.mem_read(state+16,2)==b"\x08\0"
+                assert cpu.mem_read(state+3,2)==b"\5\0"
+                assert cpu.mem_read(state+16,2)==b"\x09\0"
                 hist=word(state+28)
-                for j,idx in enumerate([7,6,4,3,2]):
+                for j,idx in enumerate([8,7,6,4,3]):
                     assert cpu.mem_read(word(hist+4*j)+4,len(frames[idx]))==frames[idx]
                 return 19
             return 13
         now+=50
+        cpu.mem_write(r.sym["gGlobalSysTickCounter"],struct.pack("<I",now//10))
         if audio: return 19
+        if step==len(frames):
+            k,expected=next(key_steps)
+            assert labels[10]==expected,(k,labels)
+            if len(screens)==len(frames):
+                assert labels[62]==b"0s", labels
+                screens.append(r.frame())
+                now+=9999000
+            elif expected==b"ABC123-15" and k==11:
+                assert labels[62]==b"9999s",labels
+                png(build/"screens"/"geo-max.png",r.frame())
+            return k
         screens.append(r.frame())
-        if step==len(frames): return 13
+        if step==7: now+=4000
+        if step==8: assert labels[62]==b"4s",labels
+        cpu.mem_write(r.sym["gGlobalSysTickCounter"],struct.pack("<I",now//10))
         audio.extend(afsk(frames[step],step==5))
         audio.extend([2048]*600)
         step+=1
@@ -273,13 +313,37 @@ def tracking(build):
     cpu.reg_write(UC_ARM_REG_LR,RETURN|1)
     cpu.emu_start(r.sym["APP_LaunchOverlay"]|1,RETURN,count=50000000)
     assert cpu.reg_read(UC_ARM_REG_PC)==RETURN and returned==2,(step,returned,hex(cpu.reg_read(UC_ARM_REG_PC)))
-    assert len(screens)==9 and all(x==screens[0] for x in screens[1:5])
-    assert screens[4]!=screens[5]==screens[6]!=screens[7]==screens[8]
+    png(build/"screens"/"geo-live.png",screens[7])
+    screens=[s[128:] for s in screens]
+    assert len(screens)==10 and all(x==screens[0] for x in screens[1:5])
+    assert screens[4]!=screens[5]==screens[6]!=screens[7]==screens[8]==screens[9]
     assert len(handoffs)==2 and all(m.startswith(b"TEST01-9\0") for m in handoffs)
     assert struct.unpack_from("<ii",handoffs[1],12)==(31*360000+1400*60,121*360000+3050*60)
-    png(build/"screens"/"geo-live.png",screens[7])
     assert not r.writes
     print("Live ADC: SSID, invalid position, text, FCS, plain and Mic-E movement, history wrap and EXIT passed")
+
+
+def usb_exit(build):
+    """A wrapped Studio hello must release the overlay before NOR access."""
+    r,cpu,word,stub,dest=setup(build,("aprsrx","geonav"))
+    body=struct.pack("<HHIII",0x02bc,12,1234,0,0)
+    packet=b"\xab\xcd\x10\x00"+body+struct.pack("<H",fcs(body))+b"\xdc\xba"
+    start=248
+    def inject(data):
+        cpu.mem_write(r.sym["VCP_ReadIndex"],struct.pack("<H",start))
+        for i,b in enumerate(data):
+            cpu.mem_write(r.sym["VCP_RxBuf"]+((start+i)%256),bytes([b]))
+        cpu.mem_write(r.sym["VCP_RxBufPointer"],struct.pack("<I",(start+len(data))%256))
+    r.set_byte("studio_can_exit",1)
+    for data in (packet[:-1],packet[:9]+b"X"+packet[10:]):
+        inject(data)
+        assert r.call("key")!=13 and not r.byte("gAppVfoExit")
+    inject(packet)
+    assert r.call("APP_LaunchOverlay",0)==0 and r.byte("gAppVfoExit")
+    assert r.byte("VCP_ReadIndex")==start and not r.writes
+    assert r.call("UART_IsCommandAvailable",1)==1
+    assert r.byte("VCP_ReadIndex")==16
+    print("Studio hello: partial, bad CRC, wrapped, RX exit and main-loop consumption passed")
 
 
 def shared_position(build):
@@ -351,6 +415,7 @@ def shared_position(build):
 
 
 if __name__ == "__main__":
+    usb_exit(Path(sys.argv[1]))
     tracking(Path(sys.argv[1]))
     shared_position(Path(sys.argv[1]))
     for fix in ("fix","no-fix","saved"):

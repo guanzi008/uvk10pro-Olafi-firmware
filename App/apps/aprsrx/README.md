@@ -1,5 +1,10 @@
 # APRS RX: on-radio APRS receiver (work in progress)
 
+On Olafi v1.1.0, install APRS RX 1.6 with GeoNav 0.6. The shared volatile
+history timestamps each packet when it is received. In GeoNav, LEFT/RIGHT
+switch stations and EXIT returns to the selected packet if retained.
+A Studio handshake exits both apps before accessing NOR.
+
 Goal: an overlay app that receives APRS (AX.25 UI frames, Bell 202 AFSK 1200
 bauds) on the UV-K1 / UV-K5 v3 and keeps up to five frames, shown one at a time.
 

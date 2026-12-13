@@ -1,11 +1,39 @@
 import {releaseFile, releaseForRadio} from '../web/releases.js';
 import {sha} from '../web/backup.js';
-import {supportsRuntime} from '../web/radio.js';
+import {supportsRuntime, withPort, bytes} from '../web/radio.js';
 import assert from 'node:assert/strict';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {attachAssets, bootPicture, centerInk, logoRect, crc32, encodeText, makeContacts, makePass, readLosehuPass, view, writeLCD, writeStartup} from '../web/olafi.js';
 
 import {makeCatalogue,readLosehuCatalogue} from '../web/tle.js';
+
+
+// One failed greeting, then a delayed duplicate across the XOR boundary.
+// Keep the same read and session. A mismatched write reply must still fail.
+{
+  const sent=[];
+  let rx;
+  const port={
+    getInfo:()=>({usbVendorId:0x36b7,usbProductId:65535}),
+    async open(){}, async setSignals(){}, async close(){},
+    readable:new ReadableStream({start(c){rx=c;}}),
+    writable:new WritableStream({write(data){sent.push(data);if(sent.length===2)rx.enqueue(hello);}})
+  };
+  const payload=new Uint8Array(36);
+  payload.set(new TextEncoder().encode('Olafi v1.1.0'));
+  const hello=bytes([171,205,40,0,189,2,36,0],payload,[255,255,220,186]);
+  const key=[22,108,20,230,46,145,13,64,33,53,213,64,19,3,233,128];
+  const version=bytes([171,205,40,0],bytes([21,5,36,0],payload,[255,255]).map((v,i)=>v^key[i%16]),[220,186]);
+  await withPort(port,65535,async link=>{
+    assert.deepEqual(await link.ask(0x02bc,new Uint8Array(12),'plain'),payload);
+    assert.deepEqual(sent[0],sent[1]);
+    rx.enqueue(bytes(hello,version));
+    assert.deepEqual(await link.ask(0x0514,new Uint8Array(4)),payload);
+    rx.enqueue(version);
+    await assert.rejects(link.ask(0x051d,new Uint8Array(12)),/应答命令不匹配/);
+    assert.equal(sent.length,4);
+  });
+}
 
 // Fixed-width elements based on the upstream near-Earth SGP4 test cases.
 function line(s) {

@@ -138,9 +138,9 @@ static struct {
     uint16_t top, lim, nOk;            /* pixel scroll of the body, its limit, frames */
     const app_api_t *A;
     char *text;                        /* formatting buffer (app_main's stack)    */
-    frame_t **history;                 /* newest first; launcher-owned ring */
+    struct aprs_session *session;                 /* newest first; launcher-owned ring */
     geonav_handoff_t *target;          /* position for the frame shown, on app_main's stack */
-    uint8_t *arena;                    /* history packet storage */
+
     uint32_t tFrame;                   /* ticks_ms of the last frame              */
 } g;
 #define str g.text
@@ -219,10 +219,10 @@ static void accept(const sl_t *m){
     const app_api_t *A=g.A;
     uint16_t n=m->n;
     uint32_t t=A->ticks_ms();
-    frame_t *f=g.history[0];
+    frame_t *f=g.session->history[0];
     if(!(g.count && g.tFrame && n==f->len && f->buf[n-1]==m->buf[n-1] && f->buf[n-2]==m->buf[n-2]
          && t-g.tFrame<DUP_MS)){
-        g.count=aprs_push(g.history,g.arena,g.count,m->buf,n,A);
+        g.count=A->aprs_push(g.session,g.count,m->buf,n);
         g.nOk++;                           /* wraps after 65535: five digits in its capsule */
         g.cur=0;                           /* show it, from its first row */
         g.top=0;
@@ -414,8 +414,6 @@ static bool micType(uint8_t t){ return t=='`'||t=='\''||t==0x1Cu||t==0x1Du; }
  * Mic-E), a bad hemisphere letter, a position out of range (90 and 180 only
  * exact) or 0/0, what a tracker without a fix sends, gives no target, as in the
  * sonde apps. draw() cleared the target before. ---- */
-_Static_assert(offsetof(geonav_handoff_t,lon_cas)==offsetof(geonav_handoff_t,lat_cas)+4u,
-               "posRows() stores the latitude, then the longitude");
 __attribute__((noinline))
 static char *posRows(const uint8_t *q){
     char *o=str;
@@ -424,27 +422,8 @@ static char *posRows(const uint8_t *q){
         if(k==2u||k==12u) *o++=' ';
         *o++=safe(q[k]);
     }
-    /* Centi-arcseconds = (degrees x 6000 + MMhh centi-minutes) x 60. The
-     * latitude half at q, the longitude half (one more degree digit) at q + 9;
-     * the hemisphere letter follows each half. */
-    int32_t *t=(int32_t *)((uint8_t *)g.target+offsetof(geonav_handoff_t,lat_cas));
-    for(unsigned h=0;h<2u;h++){
-        const uint8_t *r=q+9u*h;
-        uint32_t deg=0, n=0;
-        for(unsigned k=0;k<7u+h;k++){
-            if(k==2u+h){ deg=n; n=0; }        /* degrees done: MMhh next */
-            if(k==4u+h) continue;             /* the '.' */
-            uint32_t x=(uint8_t)(r[k]-'0');
-            if(x>9u) return o;
-            n=n*10u+x;
-        }
-        uint32_t v=(deg*6000u+n)*60u;         /* 999 degrees at most: no wrap */
-        uint8_t l=r[7u+h];
-        bool neg=l==(uint8_t)('S'+4u*h);      /* S, then W */
-        if(n>=6000u || v>(32400000u<<h) || (!neg && l!=(uint8_t)('N'-9u*h))) return o;
-        t[h]=neg?-(int32_t)v:(int32_t)v;
-    }
-    if(t[0]|t[1]) g.target->flags=GEONAV_HAS_POS;
+    if(g.A->aprs_point((const char *)q,&g.target->lat_cas,&g.target->lon_cas) &&
+       (g.target->lat_cas || g.target->lon_cas)) g.target->flags=GEONAV_HAS_POS;
     return o;
 }
 
@@ -555,7 +534,7 @@ static void draw(void){
      * literal and its pool word (gen_assets.py keeps every offset aligned). */
     char s[UI_SIZE] __attribute__((aligned(4)));
     char *o;
-    frame_t *frame=g.history[g.cur];     /* read only when there is a frame */
+    frame_t *frame=g.session->history[g.cur];     /* read only when there is a frame */
     uint8_t *b=A->fb[0];
     A->asset_read(0,s,UI_SIZE);
     A->display_clear();
@@ -727,7 +706,6 @@ void app_main(const app_api_t *api){
      * refer to its chain-local RAM, never to the unloaded app or its stack. */
     struct aprs_session *s=*api->rx_session;
     geonav_handoff_t target;
-    g.arena=s->arena;
     if(!s->count) s->history[0]=(frame_t *)s->arena;
     g.count=s->count;
     g.cur=s->cur;
@@ -736,7 +714,7 @@ void app_main(const app_api_t *api){
     char text[34];
     g.A=api;
     g.text=text;
-    g.history=s->history;
+    g.session=s;
     g.target=&target;
     target.flags=0;              /* handleKeys() runs before the first draw() */
     /* The overlay loader zeroes g; the first idle key scan records APP_KEY_INVALID.

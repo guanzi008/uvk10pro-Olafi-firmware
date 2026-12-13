@@ -27,6 +27,11 @@ When entered from APRS RX, the RX indicator means GeoNav is listening
 on the same frequency with the resident 8 kHz Bell 202 decoder. Valid
 UI frames share the five-entry RX history. Only uncompressed or Mic-E
 positions matching the full source callsign and SSID move the target.
+Use LEFT/RIGHT to cycle through up to five distinct stations with positions,
+seeded from the RX log. The oldest unselected station is replaced first.
+The age (s, m, h) resets on every valid position from that exact callsign
+and SSID, even if the coordinates are unchanged. A dash pair means the
+older receiver did not supply a time. Update RX and GeoNav together.
 No radio packets are written to flash. EXIT returns to the latest matching
 position if retained, or the previous selection if there was no update.
 Direct launches and sonde snapshots do not start APRS capture.

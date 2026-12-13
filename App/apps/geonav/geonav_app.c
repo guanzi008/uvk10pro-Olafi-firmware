@@ -21,7 +21,6 @@
 #define ROW_ALT_Y          30u
 #define ROW_EL_Y           38u
 #define ROW_SCALE_Y        46u
-#define STATUS_RIGHT       76u
 #define ICON_X             53u
 #define HINT_Y             50u
 #define UI(off) (ui + (off) - T_TITLE)
@@ -76,33 +75,11 @@ static uint16_t bearing(int32_t east, int32_t north)
     return (uint16_t)(angle >= 360u ? 0u : angle);
 }
 
-/* Read both the saved point and the on-air DDMM.hhN/DDDMM.hhE form.
- * The separator is NUL in the saved profile and a symbol table on air. */
-static bool point(const char *q, int32_t *lat, int32_t *lon)
-{
-    for (unsigned h=0; h<2; h++, q+=9) {
-        unsigned deg=0, v=0;
-        for (unsigned k=0; k<7+h; k++) {
-            if (k==2+h) { deg=v; v=0; }
-            if (k==4+h && q[k]=='.') continue;
-            unsigned digit=(unsigned)(q[k]-'0');
-            if (digit>9 || k==4+h) return false;
-            v=v*10+digit;
-        }
-        int32_t cas=(deg*6000+v)*60;
-        if (v>=6000 || cas>(LAT_MAX_CAS<<h)) return false;
-        if (q[7+h]==('S'+4*h)) cas=-cas;
-        else if (q[7+h]!=('N'-9*h)) return false;
-        *(h ? lon : lat)=cas;
-    }
-    return true;
-}
-
 static unsigned home_position(int32_t *lat, int32_t *lon)
 {
     char raw[19];
     unsigned source=A->aprs_read(raw,true);
-    return source && point(raw,lat,lon) ? source : 0;
+    return source && A->aprs_point(raw,lat,lon) ? source : 0;
 }
 
 static uint8_t slen(const char *s)
@@ -159,15 +136,36 @@ static uint32_t navigation(int32_t home_lat, int32_t home_lon,
     return (root_cas / 450u) * 139u + ((root_cas % 450u) * 139u + 225u) / 450u;
 }
 
-static void status(const char *ui, const char *label, unsigned source)
+/* Keep x=83..127 free for resident voltage and battery. An AX.25 call
+ * including SSID is at most nine characters. No age for sonde snapshots. */
+struct station {
+    geonav_handoff_t msg;
+    uint32_t received;
+    uint8_t index; /* HISTORY once the raw packet is no longer in the log */
+};
+
+static void status(const char *ui, const struct station *st, unsigned source, bool live)
 {
     A->status_clear();
-    A->print_inverse(UI(T_TITLE), 2u, 0u, true, true,
-                     (uint8_t)(2u + T_TITLE_CHARS * 4u));
-    A->print_tiny(label, (uint8_t)(STATUS_RIGHT - slen(label) * 4u), 1u, true, true);
-    if (*A->rx_session) A->print_tiny("RX", 29u, 1u, true, true);
-    if (source) A->print_tiny(source == 2 ? "GPS" : "MEM", 80u, 1u, true, true);
+    if (live) {
+        char age[8];
+        unsigned elapsed=(A->ticks_ms()-st->received)/1000;
+        char unit='s';
+        if (elapsed>9999) { elapsed/=60; unit='m'; }
+        if (elapsed>9999) { elapsed/=60; unit='h'; }
+        char *end=A->append_u32(age,elapsed);
+        *end++=unit;
+        if (!st->received) { age[0]=age[1]='-'; end=age+2; } /* RX 1.5 */
+        *end=0;
+        A->print_tiny("RX", 0, 1, true, true);
+        A->print_tiny(st->msg.label, 10, 1, true, true);
+        A->print_tiny(age, 62, 1, true, true);
+    } else {
+        A->print_tiny(st->msg.label[0] ? st->msg.label : UI(T_TITLE), 0, 1, true, true);
+    }
+    if (source) A->print_tiny(source == 2 ? "GPS" : "MEM", 48, 1, true, true);
     A->draw_battery();
+    A->blit_status();
 }
 
 static void message_screen(const char *ui, uint16_t first, uint16_t second,
@@ -355,24 +353,20 @@ static bool mice(const uint8_t *f, const uint8_t *info, int32_t *lat, int32_t *l
     return true;
 }
 
-static bool update_target(geonav_handoff_t *msg, const struct aprs_packet *pkt,
-                          const uint8_t *f, unsigned n)
+static bool position(geonav_handoff_t *msg, const frame_t *frame)
 {
-    /* Full callsign including SSID. */
-    for (unsigned i=0; i<sizeof(pkt->sender); i++) {
-        if (pkt->sender[i]!=msg->label[i]) return false;
-        if (!pkt->sender[i]) break;
-    }
-    /* Address list and UI/PID are already validated by aprs_unpack. */
+    const uint8_t *f=frame->buf;
+    unsigned n=frame->len;
     unsigned i=13;
-    while (!(f[i]&1)) i+=7;
+    while (i<n && !(f[i]&1)) i+=7;
     i+=3;
+    if (i+2>=n || !A->aprs_sender(msg->label,f)) return false;
     const uint8_t *q=f+i;
     int32_t la,lo,alt=0;
     uint8_t flags=GEONAV_HAS_POS;
     if (*q=='!' || *q=='=' || *q=='/' || *q=='@') {
         unsigned off=(*q=='/' || *q=='@') ? 8 : 1;
-        if (i+off+19+2>n || !point((const char *)q+off,&la,&lo)) return false;
+        if (i+off+19+2>n || !A->aprs_point((const char *)q+off,&la,&lo)) return false;
     } else if (i+9+2>n || !(*q=='\'' || *q=='`' || *q==28 || *q==29) ||
                !mice(f,q,&la,&lo)) return false;
     else {
@@ -402,7 +396,42 @@ struct listener {
     int32_t dc;
 };
 
-static bool listen(struct listener *rx, struct aprs_session *s, geonav_handoff_t *msg)
+/* Keep one latest valid point per call/SSID even when a run of text
+ * messages displaces it from the raw log. Never evict the selected call. */
+struct tracks {
+    struct station list[HISTORY];
+    unsigned count, selected;
+};
+
+static bool remember(struct tracks *t, struct aprs_session *s, unsigned index)
+{
+    geonav_handoff_t msg={0};
+    if (!position(&msg,s->history[index])) return false;
+    unsigned i=0;
+    while (i<t->count) {
+        unsigned k=0;
+        while (msg.label[k] && msg.label[k]==t->list[i].msg.label[k]) k++;
+        if (msg.label[k]==t->list[i].msg.label[k]) break;
+        i++;
+    }
+    if (i==t->count) {
+        if (i<HISTORY) t->count++;
+        else {
+            unsigned oldest=0;
+            for (unsigned j=0;j<HISTORY;j++) {
+                unsigned age=s->received[index]-t->list[j].received;
+                if (j!=t->selected && age>=oldest) { oldest=age; i=j; }
+            }
+        }
+    }
+    struct station *st=&t->list[i];
+    st->received=s->received[index];
+    st->index=index;
+    st->msg=msg;
+    return i==t->selected;
+}
+
+static bool listen(struct listener *rx, struct aprs_session *s, struct tracks *t)
 {
     struct aprs_packet pkt;
     uint32_t next=A->cycles_48mhz();
@@ -413,15 +442,12 @@ static bool listen(struct listener *rx, struct aprs_session *s, geonav_handoff_t
         rx->dc+=sample-(rx->dc>>8);
         unsigned n=A->aprs_sample(&rx->demod,sample-(rx->dc>>8),&pkt);
         if (n) {
-            const uint8_t *f=rx->demod.frame;
-            s->count=aprs_push(s->history,s->arena,s->count,f,n,A);
+            s->count=A->aprs_push(s,s->count,rx->demod.frame,n);
             s->nOk++;
-            int32_t lat=msg->lat_cas, lon=msg->lon_cas, alt=msg->alt_m;
-            uint8_t flags=msg->flags;
-            bool matched=update_target(msg,&pkt,f,n);
-            if (matched || ++s->cur>=s->count) { s->cur=0; s->top=0; }
-            return matched && (lat!=msg->lat_cas || lon!=msg->lon_cas ||
-                               alt!=msg->alt_m || flags!=msg->flags);
+            if (++s->cur>=s->count) { s->cur=0; s->top=0; }
+            for (unsigned j=0;j<t->count;j++)
+                if (t->list[j].index<HISTORY) t->list[j].index++;
+            return remember(t,s,0);
         }
         if (i>=400 && (!rx->demod.active || !rx->demod.length || i>=20000)) return false;
     }
@@ -431,75 +457,75 @@ __attribute__((section(".text.entry"), used))
 void app_main(const app_api_t *api)
 {
     /* Sonde handoffs remain snapshots. APRS sessions follow the selected source. */
-    geonav_handoff_t msg;
+    struct tracks t={.count=1};
+    geonav_handoff_t *msg=&t.list[0].msg;
     char from[APP_NAME_LEN + 1];
-    char label[sizeof(msg.label) + 1u];
     char ui[UI_SIZE];
-    int32_t home_lat = 0, home_lon = 0;
-    A = api;
-    const int16_t received = A->handoff_read(&msg, sizeof(msg), from);
-    const bool have_target = target_valid(&msg, received);
-    unsigned source = home_position(&home_lat, &home_lon);
-    /* The target identifier goes to the status line: printable ASCII only. */
-    uint8_t n = 0u;
-    while (have_target && n < sizeof(msg.label) &&
-           (uint8_t)(msg.label[n] - ' ') <= (uint8_t)('~' - ' ')) {
-        label[n] = msg.label[n];
-        n++;
+    int32_t home_lat=0, home_lon=0;
+    A=api;
+    int16_t received=A->handoff_read(msg,sizeof(*msg),from);
+    bool have_target=target_valid(msg,received);
+    struct aprs_session *s=have_target ? *api->rx_session : NULL;
+    unsigned n=0;
+    while (have_target && n<sizeof(msg->label)-1 && (unsigned)(msg->label[n]-' ')<=94) n++;
+    /* Preserve the sender's full fixed-width identifier on sonde return. */
+    char saved=msg->label[n];
+    msg->label[n]=0;
+    if (s) {
+        t.list[0].index=s->cur;
+        t.list[0].received=s->received[s->cur];
+        for (unsigned i=s->count;i;i--) remember(&t,s,i-1);
     }
-    label[n] = '\0';
     A->asset_read(T_TITLE, ui, UI_SIZE);
     A->backlight_on();
-    A->battery_sample();
-    status(ui, label, source);
-    if (!have_target)
-        message_screen(ui, T_NO_TARGET, T_OPEN_SOURCE, T_BACK);
-    else if (!source)
-        message_screen(ui, T_QTH_MISSING, T_SET_HOME, T_BACK);
-    else
-        draw_navigation(ui, &msg, home_lat, home_lon);
-    A->blit_status(); A->blit_full();
-
-    struct aprs_session *s=have_target ? *api->rx_session : NULL;
     struct listener rx={.dc=2048*256};
     if (s) {
         api->af_capture_open();
         api->set_af(APP_AF_FM);
     }
-    uint8_t previous = APP_KEY_INVALID;
-    uint32_t battery_at = A->ticks_ms();
-    uint32_t check_at = battery_at;
+    uint8_t previous=APP_KEY_INVALID;
+    uint32_t check_at=0, battery_at=A->ticks_ms()-BATTERY_MS;
+    bool refresh=true;
+    unsigned source=0;
     for (;;) {
-        bool moved=s && listen(&rx,s,&msg);
-        const uint8_t key = A->get_key();
-        if (key != previous && key == APP_KEY_EXIT) {
+        struct station *st=&t.list[t.selected];
+        uint32_t now=A->ticks_ms();
+        bool battery=now-battery_at>=BATTERY_MS;
+        if (battery) { battery_at=now; A->battery_sample(); }
+        if (refresh || battery || now-check_at>=1000) {
+            check_at=now;
+            int32_t lat=0,lon=0;
+            unsigned next=home_position(&lat,&lon);
+            if (refresh || next!=source || lat!=home_lat || lon!=home_lon) {
+                source=next;
+                home_lat=lat;
+                home_lon=lon;
+                if (!have_target) message_screen(ui,T_NO_TARGET,T_OPEN_SOURCE,T_BACK);
+                else if (!source) message_screen(ui,T_QTH_MISSING,T_SET_HOME,T_BACK);
+                else draw_navigation(ui,&st->msg,lat,lon);
+                A->blit_full();
+            }
+            status(ui,st,source,s!=NULL);
+        }
+        refresh=s && listen(&rx,s,&t);
+        uint8_t key=A->get_key();
+        if (key!=previous && key==APP_KEY_EXIT) {
             if (s) {
                 A->af_capture_close();
                 A->set_af(APP_AF_MUTE);
-            }
-            if (received >= 0 && from[0]) A->handoff(from, &msg, (uint8_t)received);
+                unsigned index=st->index<s->count ? st->index : 0;
+                if (s->cur!=index || st->index>=s->count) s->top=0;
+                s->cur=index;
+            } else msg->label[n]=saved;
+            if (received>=0 && from[0]) A->handoff(from,&st->msg,(uint8_t)received);
             return;
         }
-        previous = key;
-        const uint32_t now = A->ticks_ms();
-        if (have_target && (moved || now - check_at >= 1000u)) {
-            check_at = now;
-            int32_t lat = 0, lon = 0;
-            unsigned next = home_position(&lat, &lon);
-            if (moved || next != source || lat != home_lat || lon != home_lon) {
-                source = next;
-                home_lat = lat;
-                home_lon = lon;
-                status(ui, label, source);
-                if (source) draw_navigation(ui, &msg, lat, lon);
-                else message_screen(ui, T_QTH_MISSING, T_SET_HOME, T_BACK);
-                A->blit_status(); A->blit_full();
-            }
+        if (s && previous!=key && (key==APP_KEY_UP || key==APP_KEY_DOWN)) {
+            t.selected=(t.selected+(key==APP_KEY_UP ? t.count-1 : 1))%t.count;
+            refresh=true;
+            A->backlight_on();
         }
-        if (now - battery_at >= BATTERY_MS) {
-            battery_at = now;
-            A->battery_sample(); status(ui, label, source); A->blit_status();
-        }
+        previous=key;
         A->backlight_update();
         if (!s) A->delay_ms(LOOP_MS);
     }

@@ -127,6 +127,7 @@
 /* Optional resident facilities an app may require.  Requirements live in the
  * previously reserved header bytes, so app_header_t remains 64 bytes. */
 #define APP_CAP_OLAFI_APRS    0x00000400u
+#define APP_CAP_APRS_TRACK   0x00002000u
 #define APP_CAP_APRS_MODEM   0x00001000u
 #define APP_CAP_RX_SESSION    0x00000800u
 #define APP_CAP_FM            0x00000001u
@@ -192,11 +193,12 @@ uint8_t APP_LaunchOverlay(uint8_t slot);
 
 /* Once at power-on: read the resume journal (security register 1) and, when
  * the radio was switched off inside an app, commit the config that app last
- * staged and return its slot, for the boot to launch it again; else 0xFF.
+ * staged and return its slot for relaunch, else 0xFF. Olafi returns 0xFF
+ * after committing APRS RX / GeoNav, whose volatile history was lost.
  * Until it has run, launches are not logged. */
 uint8_t APP_ResumeOverlay(void);
 
-/* Set when an app staged a VFO or memory selection: the Apps menu then hands
+/* Set for a staged VFO, memory selection or Studio exit. Apps menu hands
  * back to the main screen and clears it. */
 extern bool gAppVfoExit;
 

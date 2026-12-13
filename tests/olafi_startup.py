@@ -1,6 +1,7 @@
 """Run the release reset vector and K10 STOP path with controlled peripheral timing."""
 import argparse
 import struct
+import zlib
 from pathlib import Path
 
 from elftools.elf.elffile import ELFFile
@@ -73,7 +74,7 @@ class Boot:
         self.outcome = outcome
         self.cpu.emu_stop()
 
-    def home(self, masked=False, rtc=None):
+    def home(self, masked=False, rtc=None, resume=None):
         c = self.cpu
         c.reg_write(UC_ARM_REG_PRIMASK, int(masked))
         ticks = self.sym["boot_counter_10ms"]
@@ -96,14 +97,27 @@ class Boot:
             else:
                 c.hook_add(UC_HOOK_MEM_WRITE, lambda *_: self.put(0x40002804, 0),
                            begin=0x4000281c, end=0x4000281c)
-        if "PY25Q16_Security" in self.sym:
-            self.stub("PY25Q16_Security", lambda cmd, addr, dst:
-                      c.mem_write(dst, b'\xff' * c.reg_read(UC_ARM_REG_R3)) if cmd == 0x48 else None)
+        journal = bytearray(b"\xff"*1024)
+        if resume:
+            # The valid last-run journal and slot header survive a DFU upgrade.
+            journal[:8] = b"RSJ1\0\0"+struct.pack("<H",zlib.crc32(bytes(2))&65535)
+            self.nor[0x1a2000:0x1a2040] = resume[:64]
+            self.hook("APP_MenuOpen", lambda *_: self.stop("resume"))
+            self.stub("SPI_WriteByte", lambda *_: 0)  # NOR status register is unlocked
+        def security(cmd, addr, dst):
+            off, n = addr-0x1000, c.reg_read(UC_ARM_REG_R3)
+            if cmd==0x48:
+                c.mem_write(dst, bytes(journal[off:off+n]))
+            elif cmd==0x42:
+                journal[off:off+n]=c.mem_read(dst,n)
+        self.stub("PY25Q16_Security", security)
         seen = []
         self.hook("UI_DisplayMain", lambda *_: seen.append("home"))
         self.hook("ST7565_BlitFullScreen", lambda *_: self.stop("home LCD") if seen else None)
         self.hook("HardFault_Handler", lambda *_: self.stop("hard fault"))
         c.emu_start(self.reset, 0, count=2_000_000)
+        if resume:
+            assert journal[8]==0xfe, journal[:16]
         return self.outcome or "stalled"
 
     def wake(self, timing):
@@ -160,3 +174,10 @@ if __name__ == "__main__":
         result = Boot(args.build, font).home(masked, rtc)
         print("inherited IRQ mask", masked, "RTC stall", rtc, "font", bool(font), result, flush=True)
         assert result == ("stalled" if args.compare_old and (masked or rtc) else "home LCD")
+
+    if not args.compare_old:
+        for name in ("aprsrx","geonav","aprstx"):
+            app=(args.build/"apps"/(name+".app")).read_bytes()
+            result=Boot(args.build,pack).home(resume=app)
+            print("last app",name,result)
+            assert result==("resume" if name=="aprstx" else "home LCD")
