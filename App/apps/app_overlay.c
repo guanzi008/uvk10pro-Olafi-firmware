@@ -20,6 +20,10 @@
 
 #include "apps/app_overlay.h"
 #include "apps/app_menu.h"
+#ifdef ENABLE_OLAFI
+#include "app/k10_aprs.h"
+static void *rx_session;
+#endif
 #ifdef ENABLE_K10
 #include "driver/si4732.h"
 #include "app/k10_proto.h"
@@ -135,6 +139,9 @@ _Static_assert(APP_SLOT_COUNT <= APP_SLOT_CEILING &&
 
 enum {
     APP_AVAILABLE_CAPS = APP_CAP_CFG_PROXY
+#ifdef ENABLE_OLAFI
+                       | APP_CAP_OLAFI_APRS | APP_CAP_RX_SESSION
+#endif
 #ifdef ENABLE_K10_ZH
                        | APP_CAP_K10_ZH | APP_CAP_UI_LANGUAGE | APP_CAP_SYSINFO_COLLECT
 #endif
@@ -1711,6 +1718,9 @@ static const app_api_t app_api = {
     .ime_key = Olafi_IME_Key,
     .ime_draw = Olafi_IME_Draw,
     .ime_available = ZH_PinyinAvailable,
+    .aprs_read = K10_APRS_ReadPosition,
+    .aprs_stage = K10_APRS_StagePosition,
+    .rx_session = &rx_session,
     .sms_history = &gOlafiMailbox,
     .orbit_read = app_orbit_read,
     .orbit_op = orbit_operation,
@@ -1778,13 +1788,8 @@ static void app_cfg_commit(uint8_t slot, const char *name)
     PY25Q16_InvalidateCache();
 }
 
-static uint8_t app_launch(uint8_t slot)
+static uint8_t app_launch(uint8_t slot, const app_header_t *h)
 {
-    app_header_t h;
-    uint8_t rc = app_read_validated_header(slot, &h);
-    if (rc != APP_OK)
-        return rc;
-
     /* The app's absolute data references only resolve if it runs at the exact
      * VMA it was linked for. The overlay VMA varies with the firmware's RAM
      * layout (per preset/features), so the app records its link VMA and we
@@ -1792,7 +1797,7 @@ static uint8_t app_launch(uint8_t slot)
 #ifdef ENABLE_K10
 #endif
     uint8_t *ws = PY25Q16_OverlayBuffer();
-    if (h.link_vma != (uint32_t)ws)
+    if (h->link_vma != (uint32_t)ws)
         return APP_ERR_VMA;
 
     /* Flush and suspend RF logging before the sector cache becomes executable
@@ -1810,14 +1815,14 @@ static uint8_t app_launch(uint8_t slot)
      * handing the app unprogrammed flash. */
     PY25Q16_InvalidateCache();
     bool assets_ok = true;
-    if (h.asset_size) {
-        PY25Q16_ReadBuffer(APP_SLOT_BASE(slot) + APP_ASSET_OFFSET, ws, h.asset_size);
-        assets_ok = (uint16_t)MB_Crc32Bytes(ws, h.asset_size) == h.asset_crc;
+    if (h->asset_size) {
+        PY25Q16_ReadBuffer(APP_SLOT_BASE(slot) + APP_ASSET_OFFSET, ws, h->asset_size);
+        assets_ok = (uint16_t)MB_Crc32Bytes(ws, h->asset_size) == h->asset_crc;
     }
     memset(ws, 0, APP_OVERLAY_MAX);
-    PY25Q16_ReadBuffer(APP_SLOT_BASE(slot) + APP_CODE_OFFSET, ws, h.code_size);
+    PY25Q16_ReadBuffer(APP_SLOT_BASE(slot) + APP_CODE_OFFSET, ws, h->code_size);
 
-    if (!assets_ok || MB_Crc32Bytes(ws, h.code_size) != h.code_crc32) {
+    if (!assets_ok || MB_Crc32Bytes(ws, h->code_size) != h->code_crc32) {
         PY25Q16_InvalidateCache();
 #ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
         RXTX_LOG_Resume();
@@ -1830,7 +1835,7 @@ static uint8_t app_launch(uint8_t slot)
     __ISB();
 
     app_state.run_slot   = slot;   /* for cfg_load / cfg_save / asset_read */
-    app_state.asset_size = h.asset_size;
+    app_state.asset_size = h->asset_size;
     app_state.cfg_len    = 0;
     app_config_proxy_resolve();
     app_rng_mix();
@@ -1847,11 +1852,11 @@ static uint8_t app_launch(uint8_t slot)
                       &app_state.handoff_from, sent, APP_JOURNAL_RESERVE);
 
 #ifdef ENABLE_OLAFI
-    const unsigned shortcut = (h.flags & APP_FLAG_SHORTCUT_MASK) >> APP_FLAG_SHORTCUT_SHIFT;
+    const unsigned shortcut = (h->flags & APP_FLAG_SHORTCUT_MASK) >> APP_FLAG_SHORTCUT_SHIFT;
     const bool broadcast = shortcut == APP_SHORTCUT_FM || shortcut == APP_SHORTCUT_RECEIVER;
     if (broadcast) K10_RgbState(K10_RGB_BROADCAST, true);
 #endif
-    app_state.allow_screen_saver = (h.flags & APP_FLAG_SCREEN_SAVER) != 0;
+    app_state.allow_screen_saver = (h->flags & APP_FLAG_SCREEN_SAVER) != 0;
     app_state.screen_saver_wake = false;
     APP_ModalScreenSaverExit();
     BACKLIGHT_TurnOn();
@@ -1883,7 +1888,7 @@ static uint8_t app_launch(uint8_t slot)
     gCurrentVfo    = gTxVfo;
     RADIO_SetupRegisters(true);
 
-    app_entry_t entry = (app_entry_t)(((uint32_t)ws + h.entry_off) | 1u);
+    app_entry_t entry = (app_entry_t)(((uint32_t)ws + h->entry_off) | 1u);
     app_cyc_base = APP_CYC_DIAGNOSTIC_START - SCHEDULER_Cycles();
     entry(&app_api);
 #ifdef ENABLE_OLAFI
@@ -1900,8 +1905,8 @@ static uint8_t app_launch(uint8_t slot)
 #endif
 
     /* First thing after the app: nothing has drawn over its last screen yet. */
-    if (h.flags & APP_FLAG_SAVE_SCREEN)
-        app_screen_save(APP_SLOT_BASE(slot), h.asset_size, ws);
+    if (h->flags & APP_FLAG_SAVE_SCREEN)
+        app_screen_save(APP_SLOT_BASE(slot), h->asset_size, ws);
 
     APP_ModalScreenSaverExit();
     app_state.allow_screen_saver = false;
@@ -1923,7 +1928,10 @@ static uint8_t app_launch(uint8_t slot)
 #endif
     app_mr_commit();
 
-    app_cfg_commit(slot, h.name);
+    app_cfg_commit(slot, h->name);
+#ifdef ENABLE_OLAFI
+    K10_APRS_CommitPosition();
+#endif
 #ifdef ENABLE_FMRADIO
     /* Commit the FM config + 48 channels the app edited (shared with resident FM). */
     if (app_state.fm_dirty) {
@@ -1968,6 +1976,9 @@ uint8_t APP_LaunchOverlay(uint8_t slot)
 {
     gAppVfoExit = false;   /* result belongs only to this top-level launch */
     uint8_t fast_hops = 0;
+#ifdef ENABLE_OLAFI
+    rx_session = NULL;
+#endif
     /* A menu or shortcut launch carries no message; a power-on resume gives
      * its app back the one it was launched with (APP_ResumeOverlay). */
     app_state.handoff_unread = app_state.handoff_resume == slot + 1u;
@@ -1976,7 +1987,18 @@ uint8_t APP_LaunchOverlay(uint8_t slot)
         gAppLastSlot = slot;
         app_state.handoff_next = 0;
         const uint32_t started = SCHEDULER_GetTick10ms();
-        const uint8_t rc = app_launch(slot);
+        app_header_t h;
+        uint8_t rc = app_read_validated_header(slot, &h);
+        if (rc != APP_OK) return rc;
+#ifdef ENABLE_OLAFI
+        /* Allocate at most once per chain. Moving the RX ring here from
+         * app_main keeps it alive across GeoNav without writing it to NOR. */
+        if (!rx_session && (h.required_caps & APP_CAP_RX_SESSION)) {
+            rx_session = __builtin_alloca(APP_RX_SESSION_BYTES);
+            memset(rx_session, 0, APP_RX_SESSION_BYTES);
+        }
+#endif
+        rc = app_launch(slot, &h);
         if (rc != APP_OK || !app_state.handoff_next)
             return rc;
         slot = app_state.handoff_next - 1u;

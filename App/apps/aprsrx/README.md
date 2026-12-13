@@ -68,7 +68,7 @@ Keys (UV-K5 and UV-K1):
 | * | Normal / compact view, saved, returns to the first row of the frame shown. The callsign stays large and bold on line 0. Body rows use the normal font (18 characters) or 3x5 font (32 characters), continuous 1 px scrolling |
 | 1 | Speaker on/off, saved (v0.8; off by default), gated by the squelch (v0.11); FoxHunt's speaker icon in the status bar while on |
 | 2 | Clear all stored frames and the counters |
-| MENU | Open the Mic-E or uncompressed position of the frame shown in GeoNav. Ambiguous (Mic-E shows its hidden digits as `?`), compressed and 0/0 (no GPS fix) positions are ignored. `EXIT` in GeoNav returns to APRS RX with an empty history. Mic-E altitude is forwarded when present |
+| MENU | Open the Mic-E or uncompressed position of the frame shown in GeoNav. Ambiguous (Mic-E shows its hidden digits as `?`), compressed and 0/0 (no GPS fix) positions are ignored. `EXIT` in GeoNav returns to APRS RX with the same history, selection and scroll offset. Mic-E altitude is forwarded when present |
 | EXIT | Quit |
 
 The receive path is the firmware's own (STD: 300 Hz high-pass, de-emphasis,
@@ -76,7 +76,7 @@ The receive path is the firmware's own (STD: 300 Hz high-pass, de-emphasis,
 EPIRB 406); every on-air decode was made in STD and the model shows no gain
 for RAW, so v0.4 dropped it to fit the 4 KiB overlay.
 
-The 768-byte history ring in app_main holds halfword-aligned, variable-length
+The 768-byte history ring in the resident launch session holds halfword-aligned, variable-length
 records including the length and RSSI. Each frame is copied once. On wrap,
 overlapping records and all older frames are discarded. Five pointers and
 the ring use 788 bytes on the MCU, saving 902 bytes for the decoder, the

@@ -126,6 +126,8 @@
 
 /* Optional resident facilities an app may require.  Requirements live in the
  * previously reserved header bytes, so app_header_t remains 64 bytes. */
+#define APP_CAP_OLAFI_APRS    0x00000400u
+#define APP_CAP_RX_SESSION    0x00000800u
 #define APP_CAP_FM            0x00000001u
 /* Retired: the v6.0.0 BEAM bridge (resident FSK send/receive).  No longer
  * advertised, so a v6.0.0 Beam.app is refused with APP_ERR_CAP. */

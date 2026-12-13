@@ -1,5 +1,5 @@
 /* Copyright 2026 — Apache-2.0
- * GeoNav: bearing and distance from the APRS TX home position to a target
+ * GeoNav: bearing and distance from GNSS or the shared APRS point to a target
  * handed off by a receiver overlay.
  */
 #include <stdint.h>
@@ -75,26 +75,13 @@ static uint16_t bearing(int32_t east, int32_t north)
     return (uint16_t)(angle >= 360u ? 0u : angle);
 }
 
-static bool home_position(int32_t *lat, int32_t *lon)
+static unsigned home_position(int32_t *lat, int32_t *lon)
 {
-    if (A->api_level >= APP_API_GPS && A->gps_position != NULL) {
-        app_gps_position_t position;
-        if (A->gps_position(&position)) {
-            *lat = position.lat_cas;
-            *lon = position.lon_cas;
-            return true;
-        }
-    }
-
     uint8_t profile[APRS_PROFILE_COMMENT];
-    for (uint8_t i = 0u; i < sizeof(profile); i++) profile[i] = 0u;
-    A->cfg_load(profile, sizeof(profile));
-    const uint32_t magic = (uint32_t)profile[0] |
-                           ((uint32_t)profile[1] << 8) |
-                           ((uint32_t)profile[2] << 16) |
-                           ((uint32_t)profile[3] << 24);
+    unsigned source = aprs_read_point(A, profile, true);
+    if (!source) return 0;
     const uint8_t *d = profile + APRS_PROFILE_POS;
-    if (magic != APRS_PROFILE_MAGIC || profile[APRS_PROFILE_HEMI] > 3u)
+    if (profile[APRS_PROFILE_HEMI] > 3u)
         return false;
     for (uint8_t i = 0u; i < APRS_POS_DIGITS; i++)
         if (d[i] > 9u) return false;
@@ -111,7 +98,7 @@ static bool home_position(int32_t *lat, int32_t *lon)
     *lon = (int32_t)(lon_deg * 360000u + lon_min100 * 60u);
     if (profile[APRS_PROFILE_HEMI] & 1u) *lat = -*lat;
     if (profile[APRS_PROFILE_HEMI] & 2u) *lon = -*lon;
-    return true;
+    return source;
 }
 
 static uint8_t slen(const char *s)
@@ -168,12 +155,13 @@ static uint32_t navigation(int32_t home_lat, int32_t home_lon,
     return (root_cas / 450u) * 139u + ((root_cas % 450u) * 139u + 225u) / 450u;
 }
 
-static void status(const char *ui, const char *label)
+static void status(const char *ui, const char *label, unsigned source)
 {
     A->status_clear();
     A->print_inverse(UI(T_TITLE), 2u, 0u, true, true,
                      (uint8_t)(2u + T_TITLE_CHARS * 4u));
     A->print_tiny(label, (uint8_t)(STATUS_RIGHT - slen(label) * 4u), 1u, true, true);
+    if (source) A->print_tiny(source == 2 ? "GPS" : "MEM", 80u, 1u, true, true);
     A->draw_battery();
 }
 
@@ -374,7 +362,7 @@ void app_main(const app_api_t *api)
     A = api;
     const int16_t received = A->handoff_read(&msg, sizeof(msg), from);
     const bool have_target = target_valid(&msg, received);
-    const bool have_home = home_position(&home_lat, &home_lon);
+    unsigned source = home_position(&home_lat, &home_lon);
     /* The target identifier goes to the status line: printable ASCII only. */
     uint8_t n = 0u;
     while (have_target && n < sizeof(msg.label) &&
@@ -386,17 +374,18 @@ void app_main(const app_api_t *api)
     A->asset_read(T_TITLE, ui, UI_SIZE);
     A->backlight_on();
     A->battery_sample();
-    status(ui, label);
+    status(ui, label, source);
     if (!have_target)
         message_screen(ui, T_NO_TARGET, T_OPEN_SOURCE, T_BACK);
-    else if (!have_home)
-        message_screen(ui, T_QTH_MISSING, T_USE_APRS_EDIT, T_NEED_APRS_TX);
+    else if (!source)
+        message_screen(ui, T_QTH_MISSING, T_SET_HOME, T_BACK);
     else
         draw_navigation(ui, &msg, home_lat, home_lon);
     A->blit_status(); A->blit_full();
 
     uint8_t previous = APP_KEY_INVALID;
     uint32_t battery_at = A->ticks_ms();
+    uint32_t check_at = battery_at;
     for (;;) {
         const uint8_t key = A->get_key();
         if (key != previous && key == APP_KEY_EXIT) {
@@ -405,9 +394,23 @@ void app_main(const app_api_t *api)
         }
         previous = key;
         const uint32_t now = A->ticks_ms();
+        if (have_target && now - check_at >= 1000u) {
+            check_at = now;
+            int32_t lat = 0, lon = 0;
+            unsigned next = home_position(&lat, &lon);
+            if (next != source || lat != home_lat || lon != home_lon) {
+                source = next;
+                home_lat = lat;
+                home_lon = lon;
+                status(ui, label, source);
+                if (source) draw_navigation(ui, &msg, lat, lon);
+                else message_screen(ui, T_QTH_MISSING, T_SET_HOME, T_BACK);
+                A->blit_status(); A->blit_full();
+            }
+        }
         if (now - battery_at >= BATTERY_MS) {
             battery_at = now;
-            A->battery_sample(); status(ui, label); A->blit_status();
+            A->battery_sample(); status(ui, label, source); A->blit_status();
         }
         A->backlight_update();
         A->delay_ms(LOOP_MS);

@@ -379,6 +379,10 @@ static void commit_editor(void)
     commit_pending();
     g.bad = (g.item == ITEM_LAT || g.item == ITEM_LON) && !position_ok();
     if (g.bad) return;
+    if ((g.item == ITEM_LAT || g.item == ITEM_LON) && !aprs_stage_point(g.A, g.profile)) {
+        g.bad = true;
+        return;
+    }
     if (is_text())
         g.profile[g.item == ITEM_CALL ? APRS_PROFILE_CALL_LEN : APRS_PROFILE_COMMENT_LEN] = g.len;
     g.screen = SCREEN_INDEX;
@@ -492,6 +496,7 @@ void app_main(const app_api_t *api)
     g.return_to_tx = handoff_len >= 1 && request == APRS_HANDOFF_EDIT_RETURN;
     api->cfg_load(block, sizeof(block));
     memcpy(&magic, block, sizeof(magic));
+    if (magic == APRS_PROFILE_MAGIC) aprs_read_point(api, block, false);
     g.missing = magic != APRS_PROFILE_MAGIC ||
                 block[APRS_PROFILE_COMMENT_LEN] > APRS_COMMENT_MAX ||
                 block[APRS_PROFILE_CALL_LEN] > APRS_CALL_MAX ||

@@ -559,6 +559,13 @@ typedef struct app_api {
     int (*ime_key)(struct olafi_ime *, unsigned);
     void (*ime_draw)(const struct olafi_ime *, unsigned);
     bool (*ime_available)(void);
+    /* Olafi APRS. Two adjacent NUL-terminated fields, DDMM.hhN and DDDMM.hhE.
+     * read returns 2 for GNSS, 1 for saved coordinates and 0 if unavailable.
+     * A confirmed edit is committed only after the overlay returns. */
+    unsigned (*aprs_read)(char pos[19], bool live);
+    bool (*aprs_stage)(const char pos[19]);
+    void *const *rx_session; /* zeroed once per overlay chain, APP_CAP_RX_SESSION */
+
 #endif
 } app_api_t;
 #define APP_API_SIZE_K10 424u
@@ -568,6 +575,8 @@ typedef struct app_api {
 #define APP_API_SIZE_OLAFI_SI 464u
 #define APP_API_SIZE_OLAFI_TUNER 468u
 #define APP_API_SIZE_OLAFI_IME 480u
+#define APP_API_SIZE_OLAFI_APRS 492u
+#define APP_RX_SESSION_BYTES 800u
 
 /* Serial ports and serial_ctl state bits (API level 3). */
 enum { APP_SERIAL_USB = 0, APP_SERIAL_KPLUG = 1 };
@@ -593,7 +602,7 @@ _Static_assert(offsetof(app_api_t, handoff) == 356u &&
 #if defined(ENABLE_K10) || defined(APP_K10)
                offsetof(app_api_t, ui_english) == APP_API_SIZE_K10 && offsetof(app_api_t, fm_shortcut) == 436u &&
                offsetof(app_api_t, utc_seconds) == 440u &&
-               offsetof(app_api_t, sms_history) == APP_API_SIZE_OLAFI && offsetof(app_api_t, orbit_read) == APP_API_SIZE_OLAFI_SMS && offsetof(app_api_t, si_control) == APP_API_SIZE_OLAFI_ORBIT && offsetof(app_api_t, sat_radio) == APP_API_SIZE_OLAFI_SI && offsetof(app_api_t, ime_key) == APP_API_SIZE_OLAFI_TUNER && sizeof(app_api_t) == APP_API_SIZE_OLAFI_IME,
+               offsetof(app_api_t, sms_history) == APP_API_SIZE_OLAFI && offsetof(app_api_t, orbit_read) == APP_API_SIZE_OLAFI_SMS && offsetof(app_api_t, si_control) == APP_API_SIZE_OLAFI_ORBIT && offsetof(app_api_t, sat_radio) == APP_API_SIZE_OLAFI_SI && offsetof(app_api_t, ime_key) == APP_API_SIZE_OLAFI_TUNER && offsetof(app_api_t, aprs_read) == APP_API_SIZE_OLAFI_IME && sizeof(app_api_t) == APP_API_SIZE_OLAFI_APRS,
 #else
                sizeof(app_api_t) == 408u,
 #endif

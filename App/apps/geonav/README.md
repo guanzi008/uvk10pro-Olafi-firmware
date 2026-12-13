@@ -1,10 +1,8 @@
 # GeoNav
 
-GeoNav is a snapshot navigation overlay for the Fusion firmware. It shows the
-bearing and approximate surface distance from the current home position to the
-last position decoded by a supported receiver application. A recent GPS fix
-forwarded by K5Viewer is used first; otherwise the APRS profile position is the
-home position.
+GeoNav shows the bearing and approximate distance to a received position.
+It checks the on-board GPS once a second. Without a fix it uses the position
+saved in the built-in APRS profile (MEM), even if APRS TX is not installed.
 
 The left half is an azimuth dial, north up: a radial from home ends in an
 arrow on the graduation at the target azimuth, and the target sits on it at
@@ -18,10 +16,7 @@ altitude.
 
 ## Use
 
-1. Set fallback latitude and longitude in **APRS Edit**, or connect a supported
-   GPS to K5Viewer. The stored fields belong to the mutable **APRS TX** profile;
-   GeoNav reads the same profile through the configuration proxy and never
-   creates a second home-position setting. A live GPS fix is kept in RAM only.
+1. Save a fallback point in the built-in APRS screen or APRS Edit.
 2. Decode a position in **Sonde RS41**, **Sonde M10**, **Sonde M20** or
    **Sonde MRZ**, or receive a Mic-E or uncompressed position in **APRS RX**.
    Opened from the menu, GeoNav shows `NO TARGET` / `From Sonde/APRS RX`.
@@ -31,4 +26,4 @@ altitude.
 Only one overlay runs at a time, so GeoNav displays the handed-off snapshot;
 the receiver resumes when GeoNav returns to it. GeoNav hands the source message
 back on `EXIT`, so a sonde application shows its last frame again. APRS RX keeps
-its history in stack RAM, so it resumes with an empty history.
+its history in the launch session and resumes at the selected frame.

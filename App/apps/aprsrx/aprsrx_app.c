@@ -145,7 +145,7 @@ static struct {
     uint16_t top, lim, nOk;            /* pixel scroll of the body, its limit, frames */
     const app_api_t *A;
     char *text;                        /* formatting buffer (app_main's stack)    */
-    frame_t **history;                 /* newest first; buffers live on app_main's stack */
+    frame_t **history;                 /* newest first; launcher-owned ring */
     geonav_handoff_t *target;          /* position for the frame shown, on app_main's stack */
     uint8_t *arena;                    /* history packet storage */
     uint32_t tFrame;                   /* ticks_ms of the last frame              */
@@ -227,7 +227,7 @@ static void accept(const sl_t *m){
     uint16_t n=m->n;
     uint32_t t=A->ticks_ms();
     frame_t *f=g.history[0];
-    if(!(g.count && n==f->len && f->buf[n-1]==m->buf[n-1] && f->buf[n-2]==m->buf[n-2]
+    if(!(g.count && g.tFrame && n==f->len && f->buf[n-1]==m->buf[n-1] && f->buf[n-2]==m->buf[n-2]
          && t-g.tFrame<DUP_MS)){
         /* The menu and decoder share a 16 KiB MCU. Append into a bounded
          * halfword-aligned ring instead of reserving five maximum packets.
@@ -671,7 +671,7 @@ static void handleKeys(void){
     unsigned top=(unsigned)(g.top+d);     /* wraps past the first row */
     if(top<=g.lim){
         if(top!=g.top){ g.top=(uint16_t)top; g.redraw|=REDRAW_ON; }
-    } else if(key!=g.prevKey && (unsigned)(g.cur+d)<g.count){
+    } else if(d && key!=g.prevKey && (unsigned)(g.cur+d)<g.count){
         g.cur=(uint8_t)(g.cur+d);         /* the new key redraws below */
         g.top=0;
     }
@@ -750,15 +750,27 @@ static void listen(void){
 
 __attribute__((section(".text.entry"),used))
 void app_main(const app_api_t *api){
-    uint8_t arena[HISTORY_BYTES] __attribute__((aligned(2)));
-    frame_t *history[HISTORY];
+    /* Only the launcher survives a change of overlay. All pointers below
+     * refer to its chain-local RAM, never to the unloaded app or its stack. */
+    struct session {
+        frame_t *history[HISTORY];
+        uint8_t arena[HISTORY_BYTES];
+        uint8_t count, cur;
+        uint16_t top, nOk;
+    };
+    _Static_assert(sizeof(struct session)<=APP_RX_SESSION_BYTES,"RX session overflow");
+    struct session *s=*api->rx_session;
     geonav_handoff_t target;
-    g.arena=arena;
-    history[0]=(frame_t *)arena;
+    g.arena=s->arena;
+    if(!s->count) s->history[0]=(frame_t *)s->arena;
+    g.count=s->count;
+    g.cur=s->cur;
+    g.top=s->top;
+    g.nOk=s->nOk;
     char text[34];
     g.A=api;
     g.text=text;
-    g.history=history;
+    g.history=s->history;
     g.target=&target;
     target.flags=0;              /* handleKeys() runs before the first draw() */
     /* The overlay loader zeroes g; the first idle key scan records APP_KEY_INVALID.
@@ -780,6 +792,10 @@ void app_main(const app_api_t *api){
     g.running=true;
     listen();
 
+    s->count=g.count;
+    s->cur=g.cur;
+    s->top=g.top;
+    s->nOk=g.nOk;
     api->af_capture_close();
     api->set_af(APP_AF_MUTE);
     api->audio_path(false);

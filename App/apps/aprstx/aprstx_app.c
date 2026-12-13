@@ -37,7 +37,7 @@
  *   1 px per loop · 1 / F then 1 tone level up / down (deviation, REG_70 gain
  *   10-127) · 2 / F then 2 twist up / down: 2200 Hz gain = level x (8 + tw) / 8,
  *   tw -4..+8 (-6..+6 dB), for a receiver's de-emphasis · 3 beacon interval
- *   (off, 1, 5, 15, 30, 60 min, 5 s, 10 s), F then 3 beacon off · 0 open APRS Edit, whose
+ *   (off, 3/5/10/30 s, 1/5/15/30/60 min), F then 3 beacon off · 0 open APRS Edit, whose
  *   top-level EXIT saves and returns here · * scroll view / compact view · EXIT
  *   quit. F as FoxHunt's: the next key goes down, an icon in the status bar
  *   while armed. Level, twist, view and interval are saved on exit.
@@ -102,7 +102,7 @@
 #define REFRESH_LOOPS 125u /* a redraw every 5 s without a key (battery)       */
 #define BEACON_LOOPS 20u   /* every 0.8 s while the beacon counts down: no second skipped */
 
-enum { ST_IDLE = 0, ST_TX, ST_DENIED, ST_NOCALL, ST_NOEDIT };
+enum { ST_IDLE = 0, ST_TX, ST_DENIED, ST_NOCALL, ST_NOEDIT, ST_NOPOS };
 
 /* The app state in one struct: a function loads one base address instead of one
  * literal-pool word per global. Bytes, then the halfword, then words, so every
@@ -143,7 +143,10 @@ static char *put(char *o,const char *s){ while(*s)*o++=*s++; return o; }
 /* Formatting by repeated subtraction: no division. Values printed stay below 100000. */
 static uint8_t sub(uint32_t *v,uint32_t d){ uint8_t q=0; while(*v>=d){ *v-=d; q++; } return q; }
 /* Append the short intervals to preserve the saved minute indices. */
-static const uint16_t IV_SECONDS[] = {0, 60, 300, 900, 1800, 3600, 5, 10};
+static const uint16_t IV_SECONDS[] = {0, 60, 300, 900, 1800, 3600, 5, 10, 3, 30};
+/* UI order: off, 3/5/10/30 seconds, 1/5/15/30/60 minutes. */
+static const uint8_t IV_NEXT[] = {8,2,3,4,5,0,7,9,6,1};
+_Static_assert(sizeof IV_NEXT == sizeof IV_SECONDS / sizeof IV_SECONDS[0], "interval order");
 #define IV_COUNT    (sizeof IV_SECONDS / sizeof IV_SECONDS[0])
 /* The resident formatter (API level 3). One local stub keeps every call a
  * plain bl: the service lies past the ldr immediate range of the table. */
@@ -226,38 +229,6 @@ static bool posOk(const uint8_t *d){
     if(la==90u && (lam|d[4]|d[5])) return false;
     if(lo==180u && (lom|d[11]|d[12])) return false;
     return true;
-}
-
-static void coordDigits(uint8_t *d,uint32_t cas,bool longitude){
-    uint32_t units=(cas+30u)/60u;         /* one unit is 0.01 arc-minute */
-    uint32_t degrees=units/6000u, minutes=units%6000u;
-    if(longitude){
-        d[0]=(uint8_t)(degrees/100u);
-        d[1]=(uint8_t)((degrees/10u)%10u);
-        d[2]=(uint8_t)(degrees%10u);
-        d+=3;
-    }else{
-        d[0]=(uint8_t)(degrees/10u);
-        d[1]=(uint8_t)(degrees%10u);
-        d+=2;
-    }
-    d[0]=(uint8_t)(minutes/1000u);
-    d[1]=(uint8_t)((minutes/100u)%10u);
-    d[2]=(uint8_t)((minutes/10u)%10u);
-    d[3]=(uint8_t)(minutes%10u);
-}
-
-/* A live fix replaces only the stored position; every other profile field and
- * the stored position itself remain unchanged. */
-static void applyLivePosition(void){
-    const app_api_t *A=g.A;
-    app_gps_position_t p;
-    if(A->api_level<APP_API_GPS || !A->gps_position || !A->gps_position(&p)) return;
-    uint32_t lat=p.lat_cas<0?(uint32_t)-p.lat_cas:(uint32_t)p.lat_cas;
-    uint32_t lon=p.lon_cas<0?(uint32_t)-p.lon_cas:(uint32_t)p.lon_cas;
-    coordDigits(g.pos,lat,false);
-    coordDigits(g.pos+LAT_DIGITS,lon,true);
-    g.hemi=(uint8_t)((p.lat_cas<0?1u:0u)|(p.lon_cas<0?2u:0u));
 }
 
 /* ---- the frame: dest, source (profile/boot callsign + SSID), path, UI, info, FCS ---- */
@@ -437,9 +408,9 @@ static void draw(void){
     drawSymbol(SYM_X,g.sym);
 
         /* bottom line: "lvl 66  tw +0  sent 3", or why nothing was sent */
-    if(g.status==ST_DENIED||g.status==ST_NOCALL||g.status==ST_NOEDIT)
+    if(g.status>=ST_DENIED)
         o=put(str,g.status==ST_DENIED?s+T_DENIED:
-                  g.status==ST_NOCALL?s+T_NOCALL:s+T_NOEDIT);
+                  g.status==ST_NOCALL?s+T_NOCALL:g.status==ST_NOPOS?"Set position":s+T_NOEDIT);
     else {
         o=put(str,s+T_LVL); o=puti(o,g.lvl);
         o=put(o,s+T_TW); if(g.tw>0) *o++='+'; o=puti(o,g.tw);
@@ -461,9 +432,9 @@ static bool loadProfile(void);
 static void send(void){
     const app_api_t *A=g.A;
     arm();                               /* also when refused: no retry at each loop */
-    if(loadProfile()){ applyLivePosition(); build(); }
+    if(loadProfile()){ build(); }
     else g.flen=0;
-    if(!g.flen){ g.status=ST_NOCALL; return; }
+    if(!g.flen){ if(g.status!=ST_NOPOS) g.status=ST_NOCALL; return; }
     if(A->tx_state()){ g.status=ST_DENIED; return; }
     g.status=ST_TX;
     draw();
@@ -518,7 +489,7 @@ static void handleKeys(void){
         else if(g.tw<TW_MAX) g.tw++;
     }
     else if(key==APP_KEY_3){             /* next interval; F then 3: beacon off */
-        g.iv=(back || g.iv>=IV_COUNT-1u)?0u:(uint8_t)(g.iv+1u);
+        g.iv=back ? 0 : IV_NEXT[g.iv];
         arm();
     }
     else if(key==APP_KEY_STAR){ g.cw^=CW_COMPACT; g.top=0; }   /* the view */
@@ -531,6 +502,15 @@ static bool loadProfile(void){
     g.A->asset_read(F_PROFILE,p,sizeof(p));
     memcpy(&magic,p,sizeof(magic));
     g.A->asset_read(F_PROFILE+APRS_PROFILE_CALL_LEN,call,sizeof(call));
+    /* Re-read on every send, so acquiring or losing a fix takes effect.
+     * For upgrades retain an old custom APC7 location until first shared save. */
+    const unsigned source=aprs_read_point(g.A,p,true);
+    if (!source && !p[APRS_PROFILE_HEMI]) {
+        static const uint8_t example[]={4,8,5,0,9,0,0,0,2,1,6,2,5};
+        unsigned i=0;
+        while (i<POS_DIGITS && p[APRS_PROFILE_POS+i]==example[i]) ++i;
+        if (i==POS_DIGITS) { g.status=ST_NOPOS; return false; }
+    }
     const uint8_t route=p[APRS_PROFILE_ROUTE];
     const uint8_t path=(uint8_t)(route>>4);
     if(magic!=APRS_PROFILE_MAGIC || p[APRS_PROFILE_COMMENT_LEN]>APRS_COMMENT_MAX ||
@@ -567,8 +547,8 @@ void app_main(const app_api_t *api){
         if(c[c[0]==CFG_A8?11u:3u]==CW_COMPACT) g.cw=CW_COMPACT;
         if(c[0]==CFG_MAGIC && c[4]<IV_COUNT) g.iv=c[4];
     }
-    if(profileOk){ applyLivePosition(); build(); }
-    if(!g.flen) g.status=ST_NOCALL;
+    if(profileOk){ build(); }
+    if(!g.flen && g.status!=ST_NOPOS) g.status=ST_NOCALL;
     api->backlight_on();
     arm();                       /* a saved interval counts down from now */
 

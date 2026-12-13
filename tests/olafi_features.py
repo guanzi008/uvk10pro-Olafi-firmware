@@ -283,7 +283,7 @@ def check(build, catalogue):
     raw=(build/"apps/aprstx.app").read_bytes()
     assets=raw[64+struct.unpack_from("<I",raw,8)[0]:]
     stub("app_battery_sample", lambda *_: None)
-    for index, countdown in enumerate(("1:00","5:00","15:00","30:00","60:00","0:05","0:10"), 1):
+    for index, countdown in enumerate(("1:00","5:00","15:00","30:00","60:00","0:05","0:10","0:03","0:30"), 1):
         saved = bytes([0xaa, 1, 0, 0, index]) + bytes(8)
         labels.clear()
         keys.extend([19,13])

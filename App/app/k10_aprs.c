@@ -79,6 +79,39 @@ static void save_profile(void)
     PY25Q16_WriteBuffer(PROFILE_ADDR, &profile, sizeof(profile), false);
 }
 
+#ifdef ENABLE_OLAFI
+static bool position_dirty;
+_Static_assert(offsetof(struct profile, lon) == offsetof(struct profile, lat) + 9, "coordinate layout");
+
+unsigned K10_APRS_ReadPosition(char pos[19], bool live)
+{
+    if (live && K10_GPS_AprsPos(pos, pos + 9)) return 2;
+    load_profile();
+    if (!profile.lat[0]) return 0;
+    memcpy(pos, (const char *)&profile + offsetof(struct profile, lat), 19);
+    return 1;
+}
+
+bool K10_APRS_StagePosition(const char pos[19])
+{
+    int32_t lat, lon;
+    if (pos[8] || pos[18] || !K10_GPS_ParseAprs(pos, pos + 9, &lat, &lon)) return false;
+    load_profile();
+    /* Changing the saved point must not change GPS/MEM or re-arm a timer. */
+    memcpy((char *)&profile + offsetof(struct profile, lat), pos, 19);
+    position_dirty = true;
+    return true;
+}
+
+void K10_APRS_CommitPosition(void)
+{
+    if (position_dirty) {
+        save_profile();
+        position_dirty = false;
+    }
+}
+#endif
+
 /* Yield to voice during both settling delays. A cancelled attempt must
  * restore the caller's VFO and must not advance last_beacon. */
 static bool settle(unsigned ms, bool automatic)

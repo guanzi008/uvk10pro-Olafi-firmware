@@ -64,6 +64,8 @@ CAPABILITIES = {
     "fm": cdefine("app_overlay.h", "APP_CAP_FM"),
     "beam2": cdefine("app_overlay.h", "APP_CAP_BEAM2"),
     "sysinfo": cdefine("app_overlay.h", "APP_CAP_SYSINFO"),
+    "aprs-pos": cdefine("app_overlay.h", "APP_CAP_OLAFI_APRS"),
+    "rx-session": cdefine("app_overlay.h", "APP_CAP_RX_SESSION"),
     "cfgproxy": cdefine("app_overlay.h", "APP_CAP_CFG_PROXY"),
     "serial": cdefine("app_overlay.h", "APP_CAP_SERIAL"),
 }

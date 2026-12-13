@@ -31,4 +31,30 @@ _Static_assert(APRS_PROFILE_POS + APRS_POS_DIGITS == APRS_PROFILE_COMMENT &&
                APRS_PROFILE_CALL + APRS_CALL_MAX == APRS_PROFILE_LEN,
                "APRS profile layout must match its declared length");
 
+#ifdef APP_K10
+/* The resident profile stores exactly the printable APRS strings. APC7
+ * stores 13 numeric digits and two hemisphere flags, no rounding needed. */
+static inline unsigned aprs_read_point(const app_api_t *api, uint8_t *p, bool live)
+{
+    char raw[19];
+    unsigned source = api->aprs_read(raw, live);
+    if (source) {
+        p[APRS_PROFILE_HEMI] = (raw[7]=='S') | ((raw[17]=='W') << 1);
+        for (unsigned i=0; i<APRS_POS_DIGITS; ++i)
+            p[APRS_PROFILE_POS+i] = raw[i+(i>=4)+(i>=6)*2+(i>=11)]-'0';
+    }
+    return source;
+}
+
+static inline bool aprs_stage_point(const app_api_t *api, const uint8_t *p)
+{
+    char raw[19] = "0000.00N\0" "00000.00E";
+    for (unsigned i=0; i<APRS_POS_DIGITS; ++i)
+        raw[i+(i>=4)+(i>=6)*2+(i>=11)] = '0'+p[APRS_PROFILE_POS+i];
+    if (p[APRS_PROFILE_HEMI]&1) raw[7]='S';
+    if (p[APRS_PROFILE_HEMI]&2) raw[17]='W';
+    return api->aprs_stage(raw);
+}
+#endif
+
 #endif

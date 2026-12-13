@@ -1,5 +1,7 @@
 # APRS Edit
 
+On Olafi v1.0.2, confirming latitude or longitude updates the saved point shared with built-in APRS when leaving the editor. Other fields remain local to the app.
+
 APRS Edit is the companion profile editor for APRS TX. It edits the source
 callsign, SSID, position, digipeater path, APRS symbol and comment without
 duplicating the transmitter, AX.25 encoder or AFSK generator.
