@@ -190,10 +190,18 @@ const data = Uint8Array.from(readFileSync(process.argv[2]));
     files.set(origin + 'releases/' + digest + '/OlafiLCD.bin', lcd);
   }
   const originalFetch = globalThis.fetch;
+  const originalHasOwn = Object.hasOwn;
   globalThis.document = {baseURI: origin};
-  globalThis.fetch = async url => new Response(files.get(url.href), {status: files.has(url.href) ? 200 : 404});
+  globalThis.fetch = async url => {
+    const file = files.get(url.href);
+    return {ok: Boolean(file), status: file ? 200 : 404, arrayBuffer: async () => file.slice().buffer};
+  };
+  // Older Web Serial browsers can reach this path without Object.hasOwn().
+  Object.hasOwn = undefined;
   try {
     assert.equal((await releaseForRadio('Olafi v0.3.0', releases)).version, 'v0.3.0');
+    const inherited = Object.assign(Object.create({'v0.3.0-dev': releases['v0.3.0']}), releases);
+    assert.equal((await releaseForRadio('Olafi v0.3.0', inherited)).version, 'v0.3.0');
     await assert.rejects(releaseForRadio('Olafi v0.3.0', {...releases, 'v0.3.0-dev': releases['v0.3.0']}), /匹配/);
     const build = await releaseForRadio('Olafi v0.2.6', releases);
     assert.equal(new TextDecoder().decode(await releaseFile(build, build.lcd)), 'v0.2.6-dev');
@@ -201,6 +209,7 @@ const data = Uint8Array.from(readFileSync(process.argv[2]));
     await assert.rejects(releaseFile(build, build.lcd), /下载校验失败/);
     await assert.rejects(releaseForRadio('Olafi v8.8.8', releases), /匹配/);
   } finally {
+    Object.hasOwn = originalHasOwn;
     globalThis.fetch = originalFetch;
     delete globalThis.document;
   }

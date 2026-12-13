@@ -1,6 +1,6 @@
 import {makeCatalogue, readLosehuCatalogue} from './tle.js';
 import {choose, flash, install, installedApps, removeApp, readBootVersion, withOlafi} from './radio.js?studio=7';
-import {loadRelease, releaseFile, releaseForRadio} from './releases.js?studio=4';
+import {loadRelease, releaseFile, releaseForRadio} from './releases.js?studio=5';
 import {readBackup, sha} from './backup.js?studio=7';
 import {attachAssets, bootPicture, centerInk, logoPixelWidthOverHeight, logoRect, makeContacts, makePass, readLosehuPass, writeLCD, writeStartup} from './olafi.js?studio=3';
 

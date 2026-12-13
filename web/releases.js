@@ -18,7 +18,8 @@ export async function loadRelease(digest, version) {
 
 export async function releaseForRadio(runtime, index) {
   const reported = runtime.replace(/^Olafi /, '');
-  const matches = [reported, reported + '-dev'].filter(version => Object.hasOwn(index, version));
+  const matches = [reported, reported + '-dev']
+    .filter(version => Object.prototype.hasOwnProperty.call(index, version));
   if (matches.length !== 1)
     throw Error('设备报告 ' + runtime + '，无法唯一匹配资源。请先确认主固件版本。');
   return loadRelease(index[matches[0]], matches[0]);
