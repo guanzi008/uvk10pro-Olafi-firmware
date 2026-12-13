@@ -5,7 +5,37 @@ import sys
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ
 from unicorn.arm_const import UC_ARM_REG_PC, UC_ARM_REG_PRIMASK
 from k10_panel_elf import REGS
-from olafi_geo import setup, idle_clock
+from olafi_geo import setup, idle_clock, fcs
+
+
+def usb_out(build):
+    """Check the actual CDC rearm size and parser, including a ring wrap."""
+    r,cpu,word,stub,_=setup(build,("aprsrx",))
+    buf=r.sym["read_buffer"]
+    write=r.sym["VCP_RxBufPointer"]
+    cpu.mem_write(r.sym["client_rx_buf"],struct.pack("<III",r.sym["VCP_RxBuf"],256,write))
+    cpu.mem_write(write,struct.pack("<I",231))
+    cpu.mem_write(r.sym["VCP_ReadIndex"],struct.pack("<H",231))
+    armed=[]
+    r.hook(next(s for s in r.sym if s.split(".")[0]=="usbd_ep_start_read"),
+           lambda ep,ptr,size,_: armed.append((ep,ptr,size)))
+    r.call("usbd_cdc_acm_bulk_out",2,0)
+    assert armed[-1]==(2,buf,64),armed
+    for length in (40,128,40):
+        body=struct.pack("<HHIHHI",0x2e2,12+length,0x102010,length,0,123)+bytes(length)
+        frame=struct.pack("<HH",0xcdab,len(body))+body+struct.pack("<HH",fcs(body),0xbadc)
+        for off in range(0,len(frame),64):
+            chunk=frame[off:off+64]
+            cpu.mem_write(buf,chunk)
+            r.call("usbd_cdc_acm_bulk_out",2,len(chunk))
+            assert armed[-1]==(2,buf,64)
+            assert r.call("UART_IsCommandAvailable",1)==int(off+len(chunk)==len(frame))
+        # Legacy Studio padding is outside the frame and must not stall the next read.
+        if length==40:
+            cpu.mem_write(buf,b"\x00")
+            r.call("usbd_cdc_acm_bulk_out",2,1)
+            assert not r.call("UART_IsCommandAvailable",1)
+    print("USB OUT: 64-byte rearm, boundary, trailing pad and 64+64+24 wrapped parser passed")
 
 
 def usb(build):
@@ -120,6 +150,7 @@ def beacon(build, stalled):
 
 if __name__=="__main__":
     build=Path(sys.argv[1])
+    usb_out(build)
     usb(build)
     idle(build)
     beacon(build,False)
