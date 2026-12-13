@@ -80,13 +80,21 @@ def run(build):
         assert profile()[1:28]==legacy[1:28]
     def edit(presses):
         nonlocal keys
-        keys=iter([19]+presses)
+        keys=iter([event for key in presses for event in (19,key)])
         r.call(symbol("edit_interval"))
     if olafi:
         from olafi_lcd import RESOURCE, png
         pack=(build/"OlafiLCD.bin").read_bytes()
         r.nor[RESOURCE:RESOURCE+len(pack)]=pack
         r.call("ZH_RefreshLanguage")
+    for seconds in (5, 10, 3600):
+        edit([int(digit) for digit in str(seconds)] + [10])
+        put("profile",0,"<B")
+        r.call(symbol("beacon_due"),0)
+        assert struct.unpack_from("<H",profile(),30)[0] == seconds
+    for invalid in ([4], [3,6,0,1]):
+        edit(invalid + [10,13])
+        assert struct.unpack_from("<H",profile(),30)[0] == 3600
     edit([4,2,10])  # 42 seconds, on the original FM channel
     assert struct.unpack_from("<BBHI",profile(),28)==(6,1,42,freq)
     if olafi:
@@ -190,6 +198,18 @@ def run(build):
         edit([0,10])
         r.call("K10_GPS_Service10ms")
         assert r.byte("gApplied")==0 and profile()[30:32]==bytes(2)
+    # On the saved position, a new timer must wait a full interval.
+    r.cpu.mem_write(r.sym[symbol("profile")]+1,b"\x01")
+    expected_lat, expected_lon = b"3113.82S", b"12128.42W"
+    freq = 43880000
+    for seconds in (5, 10):
+        tick(20000)
+        edit([int(digit) for digit in str(seconds)] + [10])
+        before = len(attempts)
+        service(20000 + seconds*100 - 1)
+        assert len(attempts) == before
+        service(20000 + seconds*100)
+        assert len(attempts) == before + 1
     print("APRS editor, v1/v2 migration, interval persistence, GPS ownership, "
           "PTT/busy/scan guards, cross-VFO frequency/power/restore, retry and wrap passed")
 

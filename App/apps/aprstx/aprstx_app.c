@@ -37,7 +37,7 @@
  *   1 px per loop · 1 / F then 1 tone level up / down (deviation, REG_70 gain
  *   10-127) · 2 / F then 2 twist up / down: 2200 Hz gain = level x (8 + tw) / 8,
  *   tw -4..+8 (-6..+6 dB), for a receiver's de-emphasis · 3 beacon interval
- *   (off, 1, 5, 15, 30, 60 min), F then 3 beacon off · 0 open APRS Edit, whose
+ *   (off, 1, 5, 15, 30, 60 min, 5 s, 10 s), F then 3 beacon off · 0 open APRS Edit, whose
  *   top-level EXIT saves and returns here · * scroll view / compact view · EXIT
  *   quit. F as FoxHunt's: the next key goes down, an icon in the status bar
  *   while armed. Level, twist, view and interval are saved on exit.
@@ -118,7 +118,7 @@ static struct {
     uint8_t  tick;                     /* loops since the last draw()             */
     uint8_t  top, lim, vrow;           /* scroll (px) and its limit, row being drawn */
     uint8_t  cw;                       /* view: 0 scroll, CW_COMPACT compact      */
-    uint8_t  iv;                       /* beacon interval, index in IV_MIN: 0 off */
+    uint8_t  iv;                       /* beacon interval, index in IV_SECONDS: 0 off */
     uint16_t sent;                     /* frames sent                             */
     const app_api_t *A;
     uint8_t *frm;                      /* the frame (app_main's stack)            */
@@ -142,9 +142,9 @@ void *memcpy(void *d, const void *s, size_t n) {
 static char *put(char *o,const char *s){ while(*s)*o++=*s++; return o; }
 /* Formatting by repeated subtraction: no division. Values printed stay below 100000. */
 static uint8_t sub(uint32_t *v,uint32_t d){ uint8_t q=0; while(*v>=d){ *v-=d; q++; } return q; }
-/* Beacon intervals in minutes, cycled by key 3; index 0 is off. */
-static const uint8_t IV_MIN[]={0u,1u,5u,15u,30u,60u};
-#define IV_COUNT    (sizeof IV_MIN)
+/* Append the short intervals to preserve the saved minute indices. */
+static const uint16_t IV_SECONDS[] = {0, 60, 300, 900, 1800, 3600, 5, 10};
+#define IV_COUNT    (sizeof IV_SECONDS / sizeof IV_SECONDS[0])
 /* The resident formatter (API level 3). One local stub keeps every call a
  * plain bl: the service lies past the ldr immediate range of the table. */
 __attribute__((noinline))
@@ -453,7 +453,7 @@ static void draw(void){
 
 /* ---- beacon timer ---- */
 /* The next beacon frame is one whole interval from now. */
-static void arm(void){ g.due=g.A->ticks_ms()+(uint32_t)IV_MIN[g.iv]*60000u; }
+static void arm(void){ g.due=g.A->ticks_ms()+(uint32_t)IV_SECONDS[g.iv]*1000u; }
 
 static bool loadProfile(void);
 

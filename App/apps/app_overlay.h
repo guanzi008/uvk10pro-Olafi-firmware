@@ -113,7 +113,7 @@
 /* Shortcut IDs: the value of the header's shortcut field, one per app (the
  * first four predate the IDs, hence their single-bit values).  A firmware that
  * does not know an ID ignores the app's shortcut. */
-#define APP_SHORTCUT_RECEIVER 0x05u  /* K10 combined FM / shortwave */
+#define APP_SHORTCUT_RECEIVER 0x05u  /* K10 Si4732 shortwave */
 #define APP_SHORTCUT_FM       0x01u
 #define APP_SHORTCUT_FOXHUNT  0x02u
 #define APP_SHORTCUT_BEACON   0x04u

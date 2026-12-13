@@ -170,7 +170,7 @@ def check(path):
     for declared in (4, 24):
         reply, = receive(0x02bc, declared, hello)
         assert len(reply) == 56 and reply[:4] == struct.pack("<HH", 0x02bd, 52)
-        expected_version = b"Olafi v0.3.4" if (path.parent / "OlafiLCD.bin").exists() else b"F4HWN v7.0.0"
+        expected_version = b"Olafi v0.3.5" if (path.parent / "OlafiLCD.bin").exists() else b"F4HWN v7.0.0"
         assert reply[4:20].rstrip(b"\0") == expected_version
         assert reply[22:24] == bytes(2) and reply[40:56] == bytes(16)
     assert receive(0x02c5,12,body(64,64)+record+bytes(64)) == [struct.pack("<HHI",0x2c6,4,64)]
@@ -272,14 +272,41 @@ def check(path):
             if addr in (bank+set_pin,bank+clear_pin) and value & (1<<pin):
                 state[bank,pin] = addr == bank+set_pin
     r.cpu.hook_add(UC_HOOK_MEM_WRITE,gpio_write,begin=gpio_a,end=gpio_a+4095)
+    olafi = (path.parent / "OlafiLCD.bin").exists()
     for index in range(7):
         r.cpu.mem_write(r.sym["gSetting_k10_rgb"], bytes([index]))
         r.call("K10_RgbState", 128, 1)
         observed = sum(int(state[pin]) << bit for bit,pin in enumerate(pins[:3]))
-        assert observed == (index or 7) and state[pins[3]]
+        assert observed == (index or 7) and state[pins[3]] == (not olafi)
     for flag, expected in [(1,2),(2,1)]:
         r.call("K10_RgbState", flag, 1)
         assert sum(int(state[p])<<i for i,p in enumerate(pins[:3])) == expected
+
+    if olafi:
+        r.call("K10_RgbState", 4, 1)
+        r.call("K10_RgbState", 128, 1)  # a key during playback
+        assert not any(state.values())
+        r.call("K10_RgbState", 4, 0)
+        assert state[pins[0]] and not state[pins[3]]
+
+        # A complete low window followed by 8.14 V skips display level 2.
+        r.cpu.mem_write(r.sym["gBatteryCalibration"], struct.pack("<6H", 1500, 1725, 1825, 1900, 2000, 2300))
+        def sample(*readings):
+            r.cpu.mem_write(r.sym["gBatteryVoltages"], struct.pack("<4H", *readings))
+            r.call("BATTERY_GetReadings", 0)
+        sample(2035, 2035, 0, 2035)
+        assert not r.byte("gLowBattery")
+        for confirmed in (0, 1):
+            sample(*([1650]*4))
+            assert r.byte("gLowBattery")
+            r.cpu.mem_write(r.sym["gLowBatteryConfirmed"], bytes([confirmed]))
+            r.cpu.mem_write(r.sym["gLowBatteryBlink"], bytes([1]))
+            sample(*([2035]*4))
+            assert r.cpu.mem_read(r.sym["gBatteryVoltageAverage"], 2) == struct.pack("<H", 814)
+            assert r.byte("gBatteryDisplayLevel") == 6
+            assert not any(r.byte(name) for name in ("gLowBattery", "gLowBatteryConfirmed", "gLowBatteryBlink"))
+        sample(*([2300]*4))
+        assert r.byte("gBatteryDisplayLevel") == 7
 
     def gps(lat, lon):
         r.cpu.mem_write(SCRATCH, lat+b"\0"+lon+b"\0")

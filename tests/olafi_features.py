@@ -154,11 +154,26 @@ def check(build, catalogue):
     actual=registers[0x38] | (registers[0x39]<<16)
     assert abs(actual-14590000)<1000, actual
     png(build/"screens"/"olafi-satellite.png",screen.frame())
-    # Keep receiver sequencing and decoding in the ELF. Supply a simulated
-    # Si4732 GET_REV, tune, RSQ and RDS responses at the I2C boundary.
+    # Use actual shortcut flags with SW installed first, then add FM.
+    def install(slot, app):
+        base = 0x1a2000 + slot*8192
+        screen.nor[base:base+64] = (build/"apps"/(app+".app")).read_bytes()[:64]
+        screen.call("APP_NotifySlotChanged")
+    install(0, "siradio")
+    assert screen.call("app_shortcut_slot", 1) & 255 == 255
+    install(1, "fm")
+    chosen = []
+    stub("APP_LaunchOverlay", lambda slot,*_: chosen.append(slot) or 0)
+    screen.set_byte("gScreenToDisplay",0)
+    screen.call("MAIN_ProcessKeys",0,1,0)
+    screen.call("MAIN_ProcessKeys",0,0,0)
+    assert chosen == [1], chosen
+
+    # Keep Si4732 sequencing in the ELF. Supply simulated
+    # GET_REV, tune and RSQ responses at the I2C boundary.
     raw=(build/"apps/siradio.app").read_bytes()
     assets=raw[64+struct.unpack_from("<I",raw,8)[0]:]
-    commands=[]; groups=[]
+    commands=[]; samples=[(40,12), (35,1), (38,10), (39,11)]
     def command(src,n,*_):
         commands.append(bytes(cpu.mem_read(src,n)))
         return 1
@@ -168,21 +183,10 @@ def check(build, catalogue):
         if size:
             reply[0]=0x80
             if cmd[0]==0x10: reply[1]=0x20
-            if cmd[0] in (0x23,0x43): reply[4:6]=bytes((40,12))
-            if cmd[0]==0x24 and groups: reply[:]=groups.pop(0)
+            if cmd[0]==0x43:
+                reply[4:6]=bytes(samples.pop(0) if samples else (0,0))
             cpu.mem_write(dest,bytes(reply))
         return 1
-    for i,ch in enumerate((b"OL", b"AF", b"I ", b"FM")):
-        packet=bytearray(13)
-        packet[2:4]=bytes((1,1)); packet[7]=i; packet[10:12]=ch
-        groups.append(packet)
-    # 2026-12-11 18:55 UTC + 08:00 crosses midnight.
-    mjd=40587+epoch//86400; hour=18; minute=55
-    clock=bytearray(13); clock[2:4]=bytes((1,1)); clock[6]=0x40
-    clock[7]=mjd>>15; clock[8]=(mjd>>7)&255
-    clock[9]=((mjd&127)<<1)|(hour>>4)
-    clock[10]=((hour&15)<<4)|(minute>>2); clock[11]=((minute&3)<<6)|16
-    groups.append(clock)
     for name in ("app_backlight_on","app_cfg_save","ST7565_BlitScreen","app_draw_battery","app_serial_ctl","app_cycles_48mhz"):
         stub(name,lambda *_: 0)
     stub("K10_PROTO_SiRefclk",lambda *_: 32768)
@@ -191,16 +195,46 @@ def check(build, catalogue):
     for name in ("I2C_Start","I2C_Stop","I2C_Write","SCHEDULER_Cycles"):
         stub(name,lambda *_: 0)
     stub(next(n for n in screen.sym if n.split(".")[0]=="I2C_ReadBuffer"),response)
-    stub("app_cfg_load",lambda addr,n,*_: cpu.mem_write(addr,bytes([255])*n))
+    # Legacy FM state falls back to the saved AM frequency and 5 kHz step.
+    saved = struct.pack("<HHIIBBB",9800,9650,7100000,14200000,0,4,0x80)
+    stub("app_cfg_load",lambda addr,n,*_: cpu.mem_write(addr,saved))
     labels.clear()
-    keys.extend([19,0,19,15,19,0,19]+[19]*14+[13,19])  # AM -> LSB -> USB -> FM
+    keys.extend(taps([0,15,0,14])+[19]*22+[13,19])
     run("siradio")
-    assert {cmd[1] for cmd in commands if cmd[0]==1}=={0x10,0x11,0x31}
+    assert {cmd[1] for cmd in commands if cmd[0]==1}=={0x11,0x31}
     assert {cmd[1] for cmd in commands if cmd[0]==0x40}>={0x40,0x80}
-    assert any(x.startswith("OLAFI FM") for x in labels),labels
-    assert "2026-12-12 02:55" in labels,labels
-    assert {"AM","LSB","USB","FM","RDS"}<=set(labels),labels
+    assert {"AM","LSB","USB","SCAN >"}<=set(labels),labels
+    assert "FM" not in labels and not samples
+    def am_tunes():
+        return [int.from_bytes(c[2:4],"big") for c in commands if c[:2]==b"\x40\x01"]
+    assert am_tunes() == [9650,9650,9655,9660], am_tunes()
+    png(build/"screens"/"olafi-sw.png",screen.frame())
+    commands.clear()
+    keys.extend(taps([5,1,5,0,10,9,13,3,14,13])+[19])
+    run("siradio")
+    assert am_tunes()==[9650,150,30000,150], am_tunes()
+    assert "SCAN <" in labels
+    # Exercise the separate BK1080 app with its real UI and resident API.
+    raw=(build/"apps/fm.app").read_bytes()
+    assets=raw[64+struct.unpack_from("<I",raw,8)[0]:]
+    fm=[]
+    stub("app_fm_enter",lambda f,band,*_: fm.append((f,band)))
+    stub("app_fm_exit",lambda *_: fm.append("exit"))
+    labels.clear()
+    keys.extend([19,13,19,19,19])
+    run("fm")
+    assert fm and fm[-1]=="exit" and "FM" in labels, (fm,labels)
     png(build/"screens"/"olafi-fm.png",screen.frame())
+    # Replay all stored APRS TX interval indices, including the old minute slots.
+    raw=(build/"apps/aprstx.app").read_bytes()
+    assets=raw[64+struct.unpack_from("<I",raw,8)[0]:]
+    stub("app_battery_sample", lambda *_: None)
+    for index, countdown in enumerate(("1:00","5:00","15:00","30:00","60:00","0:05","0:10"), 1):
+        saved = bytes([0xaa, 1, 0, 0, index]) + bytes(8)
+        labels.clear()
+        keys.extend([19,13])
+        run("aprstx")
+        assert countdown in labels, (index,labels)
     cpu.mem_write(screen.sym["gRxVfo"],struct.pack("<I",0x20005000))
     cpu.mem_write(screen.sym["fMeasure"],struct.pack("<I",14550000))
     stub("RADIO_SetupAGC",lambda *_: None)
@@ -218,7 +252,7 @@ def check(build, catalogue):
     screen.call("RenderStill")
     assert {"LNAs","LNA","PGA","IF"}<=set(labels),labels
     png(build/"screens"/"olafi-spectrum.png",screen.frame())
-    print("ARM: background SMS IRQ in both polarities, ten-message rollover, real SMS history, Apps menu, TLE import, multi-satellite list, SGP4 sky plot, SW/SSB mode changes, FM RDS and four spectrum gains passed")
+    print("ARM: background SMS IRQ in both polarities, ten-message rollover, real SMS history, Apps menu, TLE import, multi-satellite list, SGP4 sky plot, SW/SSB scan, independent FM and four spectrum gains passed")
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)

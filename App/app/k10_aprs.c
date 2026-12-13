@@ -57,7 +57,7 @@ static void load_profile(void)
         profile.power = OUTPUT_POWER_LOW1;
         profile.bandwidth = BANDWIDTH_WIDE;
     }
-    if (profile.seconds < 15 || profile.seconds > 3600 ||
+    if (profile.seconds < 5 || profile.seconds > 3600 ||
         profile.power > OUTPUT_POWER_HIGH || profile.bandwidth > BANDWIDTH_NARROW)
         profile.seconds = 0;
     profile.version = 3;
@@ -233,12 +233,12 @@ static __attribute__((noinline)) const char *edit_interval(void)
         sprintf(line, "TX %u.%05u", gTxVfo->pTX->Frequency / 100000u,
                 gTxVfo->pTX->Frequency % 100000u);
         GUI_DisplaySmallest(line, 59, 18, false, true);
-        UI_PrintStringSmallNormal(LCD_STR("0=OFF  15-3600 s", "0关闭 15-3600秒"), 0, 127, 4);
+        UI_PrintStringSmallNormal(LCD_STR("0=OFF  5-3600 s", "0关闭 5-3600秒"), 0, 127, 4);
         UI_PrintStringSmallNormal(LCD_STR("MENU:OK  *:DEL", "MENU保存 *删除"), 0, 127, 6);
         ST7565_BlitFullScreen();
         KEY_Code_t key = editor_key(&last);
         if (key == KEY_EXIT) return LCD_STR("Listening", "接收中");
-        if (key == KEY_MENU && (!seconds || (seconds >= 15 && seconds <= 3600))) {
+        if (key == KEY_MENU && (!seconds || (seconds >= 5 && seconds <= 3600))) {
             if (seconds && !profile.call[0]) return LCD_STR("Set callsign (1)", "按1设置呼号");
             if (seconds && (TX_freq_check(gTxVfo->pTX->Frequency) ||
                             gTxVfo->Modulation != MODULATION_FM)) return LCD_STR("TX denied", "发射受限");

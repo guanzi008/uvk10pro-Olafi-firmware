@@ -16,13 +16,12 @@ static void si_down(struct app_si_receiver *r)
 }
 static void si_bw(struct app_si_receiver *r)
 {
-    if (r->mode != M_FM)
-        si_property(r->mode == M_AM ? 0x3102 : 0x0101,
+    si_property(r->mode == M_AM ? 0x3102 : 0x0101,
                     (r->mode == M_AM ? 0x0100 : 0x9010) | r->bandwidth);
 }
 static void si_att(struct app_si_receiver *r)
 {
-    const uint8_t c[]={r->mode==M_FM ? 0x28 : 0x48,r->att!=0,r->att};
+    const uint8_t c[]={0x48,r->att!=0,r->att};
     SI4732_Io(c,3,NULL,0,20);
 }
 static void si_tune(struct app_si_receiver *r)
@@ -32,9 +31,7 @@ static void si_tune(struct app_si_receiver *r)
     uint8_t n = 5;
     c[0] = 0x40; c[1] = 0x01; c[4] = 0; c[5] = 0;
     uint16_t v;
-    if (r->mode == M_FM) {
-        v = (uint16_t)(hz / 10000u); c[0] = 0x20; n = 4;
-    } else if (r->mode >= M_LSB) {
+    if (r->mode >= M_LSB) {
         const uint32_t k = (hz + 500u) / 1000u;
         v = (uint16_t)k;
         c[1] = r->mode == M_USB ? 0x80 : 0x40;
@@ -52,7 +49,7 @@ static void si_open(const app_api_t *api,struct app_si_receiver *r)
     uint32_t start=api->cycles_48mhz();
     si_down(r);
     const uint8_t m = r->mode;
-    const uint8_t c[3] = { 0x01, m == M_FM ? 0x10 : (r->mode >= M_LSB) ? 0x31 : 0x11, 0x05 };
+    const uint8_t c[3] = { 0x01, (m >= M_LSB) ? 0x31 : 0x11, 0x05 };
     r->powered = 1; /* A timed-out power-up or incomplete patch still needs POWER_DOWN. */
     r->ok = SI4732_Io(c, 3, 0, 0, 800);
     uint32_t up = api->cycles_48mhz();
@@ -64,20 +61,15 @@ static void si_open(const app_api_t *api,struct app_si_receiver *r)
                      !(rev[0] & 0x40u) && rev[1] == 0x20;
     if (!r->ok) { si_down(r); return; }
     si_property(0x4000, 63);                                  /* RX_VOLUME */
-    {   /* GPO2 = AM/SW antenna path (stock 0x8019ee0): high for AM/SSB, low for FM */
+    {   /* GPO2 = AM/SW antenna path (stock 0x8019ee0): high for AM/SSB */
         static const uint8_t ctl[2] = { 0x80, 0x04 };
-        const uint8_t set[2] = { 0x81, m == M_FM ? 0x00 : 0x04 };
+        const uint8_t set[2] = { 0x81, 0x04 };
         SI4732_Io(ctl, 2, 0, 0, 20);
         SI4732_Io(set, 2, 0, 0, 20);
     }
-    if (m != M_FM) {
-        si_property(0x3302, 0);                               /* soft mute off */
-        si_property(0x3103, 0x7800);
-    }
-    si_property(0x0201, api->si_refclk());                      /* REFCLK_FREQ calibration */
-    if (m == M_FM) {
-        si_property(0x1500,1); si_property(0x1501,12); si_property(0x1502,0xff01);
-    }
+    si_property(0x3302, 0);  /* soft mute off */
+    si_property(0x3103, 0x7800);
+    si_property(0x0201, api->si_refclk());
     si_att(r);
     si_bw(r);
     si_tune(r);
@@ -98,80 +90,40 @@ static void si_open(const app_api_t *api,struct app_si_receiver *r)
         api->serial_write(APP_SERIAL_USB, record, sizeof(record));
     }
 }
-static char printable(uint8_t c) { return c>=32 && c<=126 ? c : ' '; }
-
-/* Groups 0, 2A/2B from losehu helper/rds.c. */
-static void si_decode_rds(struct app_si_receiver *state, const uint8_t *r)
-{
-    if (((r[12]>>4)&3)==3 || (r[12]&3)==3) return;
-    state->rds=true;
-    state->pty=((r[6]&3)<<3)|(r[7]>>5);
-    unsigned type=r[6]>>4, segment=r[7]&15;
-    if (!type) {
-        state->ps[2*(segment&3)]=printable(r[10]); state->ps[2*(segment&3)+1]=printable(r[11]);
-    } else if (type==2) {
-        unsigned width=(r[6]&8)?2:4;
-        if (width==4 && ((r[12]>>2)&3)==3) return;
-        if (state->ab!=(r[7]&16)) {
-            state->ab=r[7]&16; state->scroll=0;
-            for (unsigned j=0;j<64;++j) state->text[j]=' ';
-        }
-        for (unsigned j=0;j<width;++j) {
-            uint8_t c=r[12-width+j];
-            state->text[segment*width+j]=c==13?0:printable(c);
-        }
-    }
-
-}
 static const app_api_t app_api;
 static void app_si_control(unsigned op,struct app_si_receiver *r)
 {
-    const bool fm=r->mode==M_FM;
     uint8_t resp[8];
-    if (r->mode>=M_N) return;
+    if (r->mode == M_FM || r->mode >= M_N) {
+        // An earlier SW Radio can still have FM selected in its saved state.
+        si_down(r);
+        r->ok = r->seeking = r->has_group = false;
+        return;
+    }
     switch(op) {
     case SI_RX_OPEN: si_open(&app_api,r); break;
     case SI_RX_CLOSE: si_down(r); break;
     case SI_RX_TUNE: si_tune(r); break;
     case SI_RX_BW: si_bw(r); break;
     case SI_RX_ATT: si_att(r); break;
-    case SI_RX_RDS: {
-        const uint8_t cmd[]={0x24,1};
-        uint8_t b[13];
-        r->has_group=SI4732_Io(cmd,2,b,13,20) && b[3] && (b[2]&1);
-        if (!r->has_group) break;
-        si_decode_rds(r,b);
-        /* losehu helper/rds.c group 4A. Only trust uncorrected blocks B/C/D. */
-        if ((b[6]>>3)==8 && !(b[12]&63u)) {
-            uint32_t mjd=((b[7]&3u)<<15)|(b[8]<<7)|(b[9]>>1);
-            unsigned hour=((b[9]&1)<<4)|(b[10]>>4);
-            unsigned min=((b[10]&15)<<2)|(b[11]>>6);
-            int half_hours=(b[11]&31)*((b[11]&32)?-1:1);
-            if (mjd>40587 && mjd<90295 && hour<24 && min<60) {
-                k10_tm_t tm;
-                uint32_t local=(mjd-40587)*86400u+(hour*60u+min)*60u+half_hours*1800;
-                K10_Clock_Split(local,&tm);
-                sprintf(r->clock,"%04u-%02u-%02u %02u:%02u",tm.year,tm.month,tm.day,tm.hour,tm.min);
-            }
-        }
-        break;
-    }
+    case SI_RX_RDS: r->has_group = false; break;  /* legacy overlay */
     case SI_RX_SIGNAL: {
-        const uint8_t cmd[]={fm?0x23:0x43,1};
-        if (r->powered && SI4732_Io(cmd,2,resp,fm?8:6,20)) { r->rssi=resp[4]; r->snr=resp[5]; }
+        const uint8_t cmd[]={0x43,1};
+        r->rssi = r->snr = 0;
+        if (r->powered && SI4732_Io(cmd,2,resp,6,20)) { r->rssi=resp[4]; r->snr=resp[5]; }
         break;
     }
     case SI_RX_SEEK_DOWN: case SI_RX_SEEK_UP: {
-        const uint8_t cmd[]={fm?0x21:0x41,op==SI_RX_SEEK_UP?12:4,0,0,0,r->hz>1800000};
-        si_property(fm?0x1402:0x3402,r->spacing/(fm?10000u:1000u));
-        r->seeking=SI4732_Io(cmd,fm?2:6,NULL,0,50);
+        const uint8_t cmd[]={0x41,op==SI_RX_SEEK_UP?12:4,0,0,0,r->hz>1800000};
+        si_property(0x3402,r->spacing/1000u);
+        r->seeking=SI4732_Io(cmd,6,NULL,0,50);
         break;
     }
     case SI_RX_SEEK_STATUS: {
-        const uint8_t cmd[]={fm?0x22:0x42,1};
+        const uint8_t cmd[]={0x42,1};
         if (SI4732_Io(cmd,2,resp,8,20) && (resp[0]&1)) {
             r->seeking=false;
-            r->hz=((resp[2]<<8)|resp[3])*(fm?10000u:1000u);
+            r->hz=((resp[2]<<8)|resp[3])*1000u;
         }
         break;
     }

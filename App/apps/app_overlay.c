@@ -1473,10 +1473,6 @@ static uint8_t app_shortcut_slot(uint8_t shortcut)
     if (index < 0)
         return 0xFFu;
     app_cache_shortcuts();
-#ifdef ENABLE_K10
-    if (shortcut == APP_SHORTCUT_FM && app_state.shortcut_slots[SHORTCUT_POS(5)] != 0xffu)
-        return app_state.shortcut_slots[SHORTCUT_POS(5)];
-#endif
     return app_state.shortcut_slots[index];
 }
 
@@ -1817,6 +1813,11 @@ static uint8_t app_launch(uint8_t slot)
     app_journal_write(sent ? (uint8_t)(slot | APP_JOURNAL_HANDOFF) : slot,
                       &app_state.handoff_from, sent, APP_JOURNAL_RESERVE);
 
+#ifdef ENABLE_OLAFI
+    const unsigned shortcut = (h.flags & APP_FLAG_SHORTCUT_MASK) >> APP_FLAG_SHORTCUT_SHIFT;
+    const bool broadcast = shortcut == APP_SHORTCUT_FM || shortcut == APP_SHORTCUT_RECEIVER;
+    if (broadcast) K10_RgbState(K10_RGB_BROADCAST, true);
+#endif
     app_state.allow_screen_saver = (h.flags & APP_FLAG_SCREEN_SAVER) != 0;
     app_state.screen_saver_wake = false;
     APP_ModalScreenSaverExit();
@@ -1852,6 +1853,12 @@ static uint8_t app_launch(uint8_t slot)
     app_entry_t entry = (app_entry_t)(((uint32_t)ws + h.entry_off) | 1u);
     app_cyc_base = APP_CYC_DIAGNOSTIC_START - SCHEDULER_Cycles();
     entry(&app_api);
+#ifdef ENABLE_OLAFI
+    if (broadcast) {
+        K10_RgbState(K10_RGB_BROADCAST, false);
+        BACKLIGHT_TurnOn();
+    }
+#endif
 
     /* A capture the app left open must not keep PA4 and the DAC. */
     app_af_capture_close();

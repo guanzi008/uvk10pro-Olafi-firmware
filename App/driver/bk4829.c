@@ -487,23 +487,28 @@ static uint8_t k10_rgb_flags;   /* bit0 RX, bit1 TX, bit7 backlight on */
 static void k10_rgb_apply(void)
 {
     bool r = false, g = false, b = false;
-    if (k10_rgb_flags & 0x80u) {
-        if (k10_rgb_flags & 2u)      r = true;
-        else if (k10_rgb_flags & 1u) g = true;
+    // While listening, suppress the outputs even when an app renews the timer.
+    const uint8_t flags = (k10_rgb_flags & K10_RGB_BROADCAST) ? 0 : k10_rgb_flags;
+    if (flags & 0x80u) {
+        if (flags & 2u)      r = true;
+        else if (flags & 1u) g = true;
         else {
             const uint8_t mask = gSetting_k10_rgb ? gSetting_k10_rgb : 7;
             r = mask & 1;
             g = mask & 2;
             b = mask & 4;
         }
-    } else if (k10_rgb_flags & 2u) {
+    } else if (flags & 2u) {
         r = true;   /* allow red LED pulse in deep sleep / TX when backlight is off */
     }
     if (r) LL_GPIO_SetOutputPin(GPIOB, LL_GPIO_PIN_6);  else LL_GPIO_ResetOutputPin(GPIOB, LL_GPIO_PIN_6);
     if (g) LL_GPIO_SetOutputPin(GPIOA, LL_GPIO_PIN_15); else LL_GPIO_ResetOutputPin(GPIOA, LL_GPIO_PIN_15);
     if (b) LL_GPIO_SetOutputPin(GPIOB, LL_GPIO_PIN_5);  else LL_GPIO_ResetOutputPin(GPIOB, LL_GPIO_PIN_5);
-    if (k10_rgb_flags & 0x80u) LL_GPIO_SetOutputPin(GPIOA, LL_GPIO_PIN_13);
-    else                       LL_GPIO_ResetOutputPin(GPIOA, LL_GPIO_PIN_13);
+#ifndef ENABLE_OLAFI
+    if (flags & 0x80u) LL_GPIO_SetOutputPin(GPIOA, LL_GPIO_PIN_13);
+    else
+#endif
+        LL_GPIO_ResetOutputPin(GPIOA, LL_GPIO_PIN_13);
 }
 
 void K10_RgbState(uint8_t bit, bool on)

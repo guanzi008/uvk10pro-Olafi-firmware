@@ -173,10 +173,15 @@ void BATTERY_GetReadings(const bool bDisplayBatteryLevel)
     /* overvoltage (blocks TX): about 9.0 V, i.e. 9/8 of the 8.0 V threshold.
      * The generic gBatteryCalibration[5] (forced to the K5's 2300) does not
      * match the K10 ADC scale and flagged a full / charging battery. */
+    // A single bad conversion can pull the four-sample mean below the alarm
+    // threshold for four seconds. Require corroboration in the same window.
+    unsigned lowSamples = 0;
+    for (unsigned i = 0; i < ARRAY_SIZE(gBatteryVoltages); ++i)
+        lowSamples += gBatteryVoltages[i] < gBatteryCalibration[1];
     const uint16_t c4 = gBatteryCalibration[4];
     if (c4 >= 1000u && c4 <= 4000u && (uint32_t)Voltage * 8u >= (uint32_t)c4 * 9u)
         gBatteryDisplayLevel = 7;                 /* overvoltage */
-    else if (Voltage < gBatteryCalibration[1])
+    else if (Voltage < gBatteryCalibration[1] && lowSamples >= 2)
         gBatteryDisplayLevel = 1;                 /* low: blinks */
     else {
         gBatteryDisplayLevel = 2;                 /* empty outline */
@@ -240,18 +245,14 @@ void BATTERY_GetReadings(const bool bDisplayBatteryLevel)
 
     if (PreviousBatteryLevel != gBatteryDisplayLevel)
     {
-        if(gBatteryDisplayLevel > 2)
+        // K10 jumps directly from level 1 to 3 or higher on recovery.
+        gLowBattery = gBatteryDisplayLevel < 2;
+        if (!gLowBattery) {
             gLowBatteryConfirmed = false;
-        else if (gBatteryDisplayLevel < 2)
-        {
-            gLowBattery = true;
-        }
-        else
-        {
-            gLowBattery = false;
-
+            gLowBatteryBlink = false;
+            gUpdateStatus = true;
             if (bDisplayBatteryLevel)
-                UI_DisplayBattery(gBatteryDisplayLevel, gLowBatteryBlink);
+                UI_DisplayBattery(gBatteryDisplayLevel, false);
         }
 
         if(!gLowBatteryConfirmed)
