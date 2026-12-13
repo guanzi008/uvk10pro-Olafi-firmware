@@ -343,13 +343,35 @@ def usb_exit(build):
     assert r.byte("VCP_ReadIndex")==start and not r.writes
     assert r.call("UART_IsCommandAvailable",1)==1
     assert r.byte("VCP_ReadIndex")==16
-    print("Studio hello: partial, bad CRC, wrapped, RX exit and main-loop consumption passed")
+    r,cpu,word,stub,dest=setup(build,("aprstx",))
+    def unexpected_tx():
+        raise AssertionError("Studio handshake must not start a beacon")
+    stub("RADIO_SetTxParameters",unexpected_tx)
+    inject(packet)
+    assert r.call("APP_LaunchOverlay",0)==0 and r.byte("gAppVfoExit")
+    assert r.call("UART_IsCommandAvailable",1)==1
+    print("Studio hello: partial, bad CRC, wrapped, RX/TX exit and main-loop consumption passed")
+
+
+def idle_clock(cpu,raw):
+    """Model a 10 ms wake. The CPU emulator does not run SysTick in WFI."""
+    dest=int.from_bytes(raw[52:56],"little")
+    code=raw[64:64+int.from_bytes(raw[8:12],"little")]
+    pc=dest+code.index(b"\xbf\xf3\x4f\x8f\x30\xbf")+4
+    clock=[100]
+    def wake(cpu,addr,*_):
+        if bytes(cpu.mem_read(addr,2))==b"\x30\xbf":
+            clock[0]+=10
+            cpu.reg_write(UC_ARM_REG_PC,(addr+2)|1)
+    cpu.hook_add(UC_HOOK_CODE,wake,begin=pc,end=pc)
+    return clock
 
 
 def shared_position(build):
     import zlib
     r,cpu,word,stub,dest=setup(build,("aprstx","aprsedit"))
-    stub("app_ticks_ms",lambda:100)
+    clock=idle_clock(cpu,(build/"apps/aprstx.app").read_bytes())
+    stub("app_ticks_ms",lambda:clock[0])
     # No real TX access, including on erroneous beacon attempts.
     def forbidden(*args):
         raise AssertionError("unexpected TX")
@@ -369,7 +391,7 @@ def shared_position(build):
     def key():
         if r.byte("gAppLastSlot")==0:
             packets.append(bytes(cpu.mem_read(word(g+28),cpu.mem_read(g,1)[0])))
-            timers.append((cpu.mem_read(g+19,1)[0],word(g+44)-100))
+            timers.append((cpu.mem_read(g+19,1)[0],word(g+44)-clock[0]+(40 if packets[1:] else 0)))
         return next(keys)
     stub("key",key)
     def run(presses):

@@ -10,6 +10,17 @@ which is also the test receiver.
 | Radio app (`aprstx_app.c`) | **v0.1 works on the radio** (2026-09-30); v0.2-v0.7 add and refine the original editor and display; v0.8 introduces APRS Edit; v0.9 moves the complete beacon-profile editor into APRS Edit; v1.0-v1.2 extend comments to five editor lines and 89 characters; v1.3 adds the editable source callsign; v1.4 changes the default comment; v1.5 adds the beacon timer (key 3), **works on the radio** (2026-10-13); v1.7 adds the round trip to APRS Edit; v1.9 uses a live K5Viewer GPS fix when available |
 | On-air test: APRS RX on a second radio, FT3D | **Done** (2026-09-30, v0.1: frames received by a UV-K1 running APRS RX and by the FT3D, first try, default level 66 and twist 0) |
 
+## Olafi K10 Pro, APRS TX 1.12
+
+The app sleeps between key polls and samples the battery about once a second
+while idle and again before TX. A stalled bit timer ends TX and disables the
+beacon. Connecting Studio exits the app between frames. A saved interval
+starts counting again on the next launch. The resident beacon has its own timer.
+
+Press 3 to change the interval or # then 3 to turn the timer off. A short
+direct frame takes about 0.6 s. At a 5 s interval that adds up to roughly
+7 s of transmission per minute. Try 30 s or longer to reduce airtime.
+
 ## Station settings (`gen_assets.py`, then rebuild)
 
 | Setting | Default |

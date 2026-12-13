@@ -115,6 +115,9 @@ void usbd_configure_done_callback(void)
 {
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
     cdc_acm_config_count++;
+#ifdef ENABLE_OLAFI
+    ep_tx_busy_flag = false;
+#endif
 #endif
     /* setup first out ep read transfer */
     usbd_ep_start_read(CDC_OUT_EP, read_buffer, sizeof(read_buffer));
@@ -203,6 +206,10 @@ void usbd_cdc_acm_set_dtr(uint8_t intf, bool dtr)
         dtr_enable = 1;
     } else {
         dtr_enable = 0;
+#ifdef ENABLE_OLAFI
+        if (ep_tx_busy_flag)
+            cdc_acm_cancel_send();
+#endif
     }
 }
 

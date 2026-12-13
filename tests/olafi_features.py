@@ -106,7 +106,8 @@ def check(build, catalogue):
     assets=catalogue
     screen.sym["app_get_key"]=struct.unpack("<I",cpu.mem_read(screen.sym["app_api"]+44,4))[0]
     stub("app_get_key",lambda *_: keys.pop(0))
-    stub("app_ticks_ms",lambda *_: 100)
+    clock=[100]
+    stub("app_ticks_ms",lambda *_: clock[0])
     def run(app):
         raw=(build/"apps"/(app+".app")).read_bytes()
         size=struct.unpack_from("<I",raw,8)[0]
@@ -281,7 +282,9 @@ def check(build, catalogue):
     assert fm and fm[-1]=="exit" and "FM" in labels, (fm,labels)
     png(build/"screens"/"olafi-fm.png",screen.frame())
     # Replay all stored APRS TX interval indices, including the old minute slots.
+    from olafi_geo import idle_clock
     raw=(build/"apps/aprstx.app").read_bytes()
+    clock=idle_clock(cpu,raw)
     assets=raw[64+struct.unpack_from("<I",raw,8)[0]:]
     stub("app_battery_sample", lambda *_: None)
     for index, countdown in enumerate(("1:00","5:00","15:00","30:00","60:00","0:05","0:10","0:03","0:30"), 1):

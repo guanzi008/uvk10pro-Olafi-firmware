@@ -1968,7 +1968,7 @@ static uint8_t app_launch(uint8_t slot, const app_header_t *h)
     app_entry_t entry = (app_entry_t)(((uint32_t)ws + h->entry_off) | 1u);
     app_cyc_base = APP_CYC_DIAGNOSTIC_START - SCHEDULER_Cycles();
 #ifdef ENABLE_OLAFI
-    studio_can_exit=app_is_receiver(h);
+    studio_can_exit=app_is_receiver(h) || app_name_is(h->name,"APRS TX");
 #endif
     entry(&app_api);
 #ifdef ENABLE_OLAFI

@@ -295,22 +295,32 @@ static void setTone(void){
     A->bk_write(REG_70,(uint16_t)(0x8000u|(v<<8)));
 }
 /* one bit on the air: NRZI (a 0 changes the tone), from the next bit edge */
-static void sendBit(uint8_t b){
-    while((int32_t)(clkCyc()-g.next)<0){}
+static bool waitEdge(void){
+    /* One bit takes 40000 CPU cycles. Even a stopped SysTick must not
+     * leave the PA keyed while we wait for the next edge. */
+    unsigned budget=CYC_PER_BIT;
+    while((int32_t)(clkCyc()-g.next)<0)
+        if(!--budget) return false;
+    return true;
+}
+static bool sendBit(uint8_t b){
+    if(!waitEdge()) return false;
     if(!b){ g.space^=1u; setTone(); }
     g.next+=CYC_PER_BIT;
+    return true;
 }
 /* one byte LSB first; inside the frame, a 0 is stuffed after five 1s */
-static void sendByte(uint8_t v,bool stuff){
+static bool sendByte(uint8_t v,bool stuff){
     for(uint8_t i=0;i<8u;i++){
         uint8_t b=(uint8_t)(v&1u);
         v>>=1;
-        sendBit(b);
+        if(!sendBit(b)) return false;
         if(stuff){
             if(!b) g.ones=0;
-            else if(++g.ones==5u){ sendBit(0); g.ones=0; }
+            else if(++g.ones==5u){ if(!sendBit(0)) return false; g.ones=0; }
         }
     }
+    return true;
 }
 
 /* ---- display ---- */
@@ -435,6 +445,7 @@ static void send(void){
     if(loadProfile()){ build(); }
     else g.flen=0;
     if(!g.flen){ if(g.status!=ST_NOPOS) g.status=ST_NOCALL; return; }
+    A->battery_sample();
     if(A->tx_state()){ g.status=ST_DENIED; return; }
     g.status=ST_TX;
     draw();
@@ -446,14 +457,20 @@ static void send(void){
     setTone();                           /* mark at our level                   */
     clkStart();
     g.next=CYC_PER_BIT;
-    for(uint8_t i=0;i<TXDELAY_FLAGS;i++) sendByte(0x7E,false);
+    bool ok=false;
+    for(uint8_t i=0;i<TXDELAY_FLAGS;i++) if(!sendByte(0x7E,false)) goto release;
     g.ones=0;
-    for(uint8_t i=0;i<g.flen;i++) sendByte(g.frm[i],true);
-    for(uint8_t i=0;i<TAIL_FLAGS;i++) sendByte(0x7E,false);
-    while((int32_t)(clkCyc()-g.next)<0){}   /* the last bit plays out           */
+    for(uint8_t i=0;i<g.flen;i++) if(!sendByte(g.frm[i],true)) goto release;
+    for(uint8_t i=0;i<TAIL_FLAGS;i++) if(!sendByte(0x7E,false)) goto release;
+    ok=waitEdge();
+release:
     A->tx_mute(true);
-    A->tx_end();                         /* PA off + RX restored                */
-
+    A->tx_end();
+    if(!ok){
+        g.iv=0;
+        g.status=ST_DENIED;
+        return;
+    }
     if(g.sent<9999u) g.sent++;
     g.status=ST_IDLE;
 }
@@ -554,6 +571,7 @@ void app_main(const app_api_t *api){
 
     g.running=true;
     g.redraw=true;
+    uint32_t sampled=api->ticks_ms()-1000u;
     while(g.running){
         handleKeys();
         /* Staged at each loop, written on a change only: kept across a switch-off. */
@@ -568,8 +586,15 @@ void app_main(const app_api_t *api){
         if(g.iv && (int32_t)(api->ticks_ms()-g.due)>=0){ send(); g.redraw=true; }
         if(++g.tick>=(g.iv?BEACON_LOOPS:REFRESH_LOOPS)) g.redraw=true;
         if(g.redraw){ g.redraw=false; g.tick=0; draw(); }
-        api->battery_sample();
-        api->delay_ms(LOOP_MS);
+        /* Only between packets. The 10 ms SysTick wakes normal sleep,
+         * and an intervening USB interrupt must not accelerate the timer. */
+        const uint32_t start=api->ticks_ms();
+        if(start-sampled>=1000u){
+            sampled=start;
+            api->battery_sample();
+        }
+        while(api->ticks_ms()-start<LOOP_MS)
+            __asm volatile("dsb\n wfi" ::: "memory");
         api->backlight_update();     /* normal BLTime timeout; keys re-arm it */
     }
 }

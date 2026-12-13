@@ -22,6 +22,7 @@
 #include "board.h"
 #ifdef ENABLE_K10
 #include "app/k10_clock.h"
+#include "functions.h"
 #include "driver/keyboard.h"
 #endif
 #ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
@@ -71,6 +72,7 @@
 #endif
 #ifdef ENABLE_USB
 #include "driver/vcp.h"
+#include "app/uart.h"
 #endif
 #include "helper/battery.h"
 #include "helper/boot.h"
@@ -89,6 +91,25 @@ void _putchar(__attribute__((unused)) char c)
 #endif
 
 }
+
+#ifdef ENABLE_OLAFI
+static __attribute__((noinline)) void olafi_idle(void)
+{
+    if ((gCurrentFunction == FUNCTION_FOREGROUND || gCurrentFunction == FUNCTION_POWER_SAVE)
+             && gScanStateDir == SCAN_OFF && !gCssBackgroundScan && !SerialConfigInProgress()
+             && !__get_PRIMASK()) {
+        /* Normal sleep only. SysTick (10 ms) and USB remain live.
+         * A pending interrupt wakes WFI even with PRIMASK set. Recheck
+         * work under the mask so we never sleep past an arrived tick. */
+        __disable_irq();
+        if (!gNextTimeslice && !ep_tx_busy_flag && VCP_ReadIndex == VCP_RxBufPointer) {
+            __DSB();
+            __WFI();
+        }
+        __enable_irq();
+    }
+}
+#endif
 
 void Main(void)
 {
@@ -399,5 +420,8 @@ void Main(void)
                 APP_TimeSlice500ms();
             }
         }
+#ifdef ENABLE_OLAFI
+        else olafi_idle();
+#endif
     }
 }

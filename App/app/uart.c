@@ -27,6 +27,7 @@
 #ifdef ENABLE_OLAFI
 #include "ui/language.h"
 #include "ui/olafi_resources.h"
+#include "scheduler.h"
 #endif
 #ifdef ENABLE_AIRCOPY_UART
 #include "app/aircopy.h"
@@ -258,6 +259,9 @@ static bool gVcpPlain;
 #else
 #define gVcpPlain false
 #endif
+#ifdef ENABLE_OLAFI
+static uint32_t vcp_reply_tick;
+#endif
 static void SendReply_VCP(void *pReply, uint16_t Size)
 {
     static uint8_t VCP_ReplyBuf[MAX_REPLY_SIZE + sizeof(Header_t) + sizeof(Footer_t)]
@@ -309,7 +313,13 @@ static void SendReply_VCP(void *pReply, uint16_t Size)
 
     // VCP_Send((uint8_t *)&Footer, sizeof(Footer));
 
+#ifdef ENABLE_OLAFI
+    /* The USB ISR retains this buffer across 64-byte IN packets. */
+    vcp_reply_tick = SCHEDULER_GetTick10ms();
+    cdc_acm_start_send(VCP_ReplyBuf, sizeof(Header_t) + Size + sizeof(Footer_t));
+#else
     VCP_SendAsync(VCP_ReplyBuf, sizeof(Header_t) + Size + sizeof(Footer_t));
+#endif
 }
 #endif // ENABLE_USB
 
@@ -884,6 +894,15 @@ bool UART_IsCommandAvailable(uint32_t Port)
 #if defined(ENABLE_USB)
     else if (Port == UART_PORT_VCP)
     {
+#ifdef ENABLE_OLAFI
+        /* Leave even a second hello queued until the last IN packet (and
+         * any ZLP) completes. Bound a stalled transfer after a host reset. */
+        if (ep_tx_busy_flag) {
+            if (SCHEDULER_GetTick10ms() - vcp_reply_tick < 100u)
+                return false;
+            cdc_acm_cancel_send();
+        }
+#endif
         DmaLength = (uint16_t)(VCP_RxBufPointer % sizeof(VCP_RxBuf));
         ReadBuf = VCP_RxBuf;
         ReadBufSize = sizeof(VCP_RxBuf);

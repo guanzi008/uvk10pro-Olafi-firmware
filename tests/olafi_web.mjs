@@ -35,6 +35,52 @@ import {makeCatalogue,readLosehuCatalogue} from '../web/tle.js';
   });
 }
 
+// Model three USB IN packets per slot response. Bad trailers, delayed
+// duplicates, embedded sync markers and a lost prefix must not shift the
+// next slot. Mutating requests must never be replayed.
+{
+  const mask=[22,108,20,230,46,145,13,64,33,53,213,64,19,3,233,128];
+  function response(slot) {
+    const raw=bytes([97,7,136,0,slot,0,128,0,0,0,0,0],new Uint8Array(128).fill(slot),[255,255]);
+    return bytes([171,205,140,0],raw.map((v,i)=>v^mask[i%16]),[220,186]);
+  }
+  let rx;
+  const requests=[];
+  const port={
+    getInfo:()=>({usbVendorId:0x36b7,usbProductId:65535}),
+    async open(){}, async setSignals(){}, async close(){},
+    readable:new ReadableStream({start(c){rx=c;}}),
+    writable:new WritableStream({write(data){
+      requests.push(data);
+      const slot=data[8]^mask[4];
+      const raw=response(slot);
+      if(requests.length===1 || slot>=4){raw[144]^=1;raw.set([171,205,252,1],80);}
+      if(requests.length===3)rx.enqueue(response(1));
+      if(requests.length===4)raw[147]=0;
+      rx.enqueue(raw.slice(0,1));
+      rx.enqueue(raw.slice(1,64));
+      rx.enqueue(raw.slice(64,128));
+      rx.enqueue(raw.slice(128));
+    }})
+  };
+  await withPort(port,65535,async link=>{
+    const req=slot=>bytes([slot],new Uint8Array(11));
+    for(const slot of [1,2,3]){
+      const result=await link.ask(0x0760,req(slot));
+      assert.equal(result[0],slot);
+      assert.ok(result.slice(8).every(v=>v===slot));
+    }
+    assert.equal(requests.length,5);
+    await assert.rejects(link.ask(0x0760,req(4)),/校验异常.*0x0760.*槽位 4.*第 2 次/);
+    assert.equal(requests.length,7);
+    for(const code of [0x0732,0x0734,0x051d,0x02e2]){
+      const n=requests.length;
+      await assert.rejects(link.ask(code,req(5),code===0x02e2?'plain':'runtime'),/校验异常/);
+      assert.equal(requests.length,n+1);
+    }
+  });
+}
+
 // Fixed-width elements based on the upstream near-Earth SGP4 test cases.
 function line(s) {
   assert.equal(s.length,68);
