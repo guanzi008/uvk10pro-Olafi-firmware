@@ -7,6 +7,7 @@
 /* true if a Si4732 answers on the K10 radio-chip bus (GET_REV part number 0x20).
  * Powers the chip up and back down once; the result is cached. */
 bool SI4732_Detect(void);
+bool SI4732_CheckRevision(void);  /* receiver already powered */
 
 /* mode 0 FM / 1 AM; refclk = REFCLK_FREQ property (32768 nominal) */
 bool SI4732_PowerUp(uint8_t mode, uint16_t refclk);

@@ -124,8 +124,8 @@ def patch_loader(firmware):
         assert 0 <= off <= len(payload) - n
         reads.append((off, n))
         r.cpu.mem_write(buf, payload[off:off+n])
-    r.hook("ReadBufferRaw.lto_priv.0", read)
-    r.hook("WaitWIP.lto_priv.0", lambda *_: None)
+    r.hook("ReadBufferRaw" if "ReadBufferRaw" in r.sym else "ReadBufferRaw.lto_priv.0", read)
+    r.hook("WaitWIP" if "WaitWIP" in r.sym else "WaitWIP.lto_priv.0", lambda *_: None)
     def result(value):
         r.cpu.reg_write(REGS[0], value)
     def sw_cmd(ptr, n, *_):
@@ -189,10 +189,55 @@ def patch_loader(firmware):
             assert b"".join(slow) == (payload[:24] if fault == "both" else payload)
 
 
+def receiver_bus(firmware):
+    # Do not stub si_run, si_status, si_cmd or si_resp. Exercise the actual
+    # address phases, read status validation and negative detection retry.
+    r = Radio(firmware)
+    writes, delays = [], []
+    packet = []
+    def result(v):
+        r.cpu.reg_write(REGS[0], v & 0xffffffff)
+    misses = 0
+    def send(byte, *_):
+        nonlocal misses
+        packet.append(byte)
+        if len(packet) == 1 and byte == 0x23 and misses:
+            misses -= 1
+            result(-1)
+        else:
+            result(0)
+    def stop(*_):
+        if packet and packet[0] == 0x22:
+            writes.append(bytes(packet[1:]))
+    reply = bytes((0x80, 0x20)) + bytes(7)
+    r.hook("I2C_Start", lambda *_: packet.clear())
+    r.hook("I2C_Stop", stop)
+    r.hook("I2C_Write", send)
+    r.hook("I2C_Read", lambda *_: result(0x80))
+    r.hook(next(n for n in r.sym if n.split(".")[0] == "I2C_ReadBuffer"),
+           lambda ptr,n,*_: r.cpu.mem_write(ptr,reply[:n]))
+    r.hook("SYSTEM_DelayMs", lambda ms,*_: delays.append(ms))
+    r.hook("SYSTICK_DelayUs", lambda *_: None)
+    misses = 30
+    assert not r.call("SI4732_Detect") and not writes
+    misses = 2
+    assert r.call("SI4732_Detect")
+    assert writes == [bytes((1,0x11,5)), bytes((0x10,)), bytes((0x11,))], writes
+    assert r.call("SI4732_Detect") and len(writes) == 3
+    for status, pn in [(0xc0,0x20),(0xff,0xff),(0,0x20),(0x80,0x21)]:
+        reply = bytes((status,pn)) + bytes(7)
+        assert not r.call("SI4732_CheckRevision")
+    print("Si4732 bus: absent, transient NACK, AM re-probe, ERR, invalid part, positive cache passed")
+
+
 if __name__ == "__main__":
     firmware, app = map(Path, sys.argv[1:])
-    overlay(firmware, app)
-    overlay(firmware, app, cold_reopen=True)
-    overlay(firmware, app, cold_reopen=True, shortcut=True)
+    if (firmware.parent / "OlafiLCD.bin").exists():
+        # Olafi's overlay has a separate key map covered by olafi_features.py.
+        receiver_bus(firmware)
+    else:
+        overlay(firmware, app)
+        overlay(firmware, app, cold_reopen=True)
+        overlay(firmware, app, cold_reopen=True, shortcut=True)
     patch_loader(firmware)
     print("SW Radio keys, tuning, patch reuse, all patch bytes and chip error handling passed")

@@ -135,7 +135,7 @@ assert.equal(crc32(new TextEncoder().encode('123456789')), 0xcbf43926);
 assert.deepEqual([...encodeText('中A', 4)], [0xd6, 0xd0, 65, 0]);
 assert.throws(() => encodeText('中文', 3));
 assert.throws(() => encodeText('🛰', 16));
-assert.ok(supportsRuntime('Olafi v0.2.3') && supportsRuntime('F4HWN v7.0.0'));
+assert.ok(supportsRuntime('Olafi v1.0.0') && supportsRuntime('Olafi v0.2.3') && supportsRuntime('F4HWN v7.0.0'));
 assert.ok(!supportsRuntime('Olafi') && !supportsRuntime('8.01.49'));
 // Emulate the rectangular LCD pixels measured on the panel. Rounding to one
 // dot is the only aspect error allowed after fitting any source orientation.

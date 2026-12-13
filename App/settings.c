@@ -601,7 +601,9 @@ gEeprom.FreqChannel[1]   = IS_FREQ_CHANNEL(Data16[5]) ? Data16[5] : (FREQ_CHANNE
         /* K10: bit 7 of this byte = BLE on (the lock mode only uses low bits) */
         gSetting_k10_ble = (Data[2] != 0xFF) && (Data[2] & 0x80);
         gSetting_k10_rgb = Data[2] == 0xff ? 0 : (Data[2] >> 4) & 7;
+#ifndef ENABLE_OLAFI
         if (gSetting_k10_rgb > 6) gSetting_k10_rgb = 0;
+#endif
         gSetting_set_lck = (Data[2] & 7) < SET_LCK_LEN ? (Data[2] & 7) : SET_LCK_KEYS;
 #ifdef ENABLE_K10_ZH
         /* Use Chinese by default and retain either saved language. */

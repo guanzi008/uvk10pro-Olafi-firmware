@@ -4,6 +4,7 @@
  * CTS (status bit 7) first. Both the resident API and the SW Radio overlay
  * use this bus. */
 
+#include <stddef.h>
 #include "driver/si4732.h"
 #include "py32f0xx.h"
 #include "driver/i2c.h"
@@ -14,7 +15,7 @@
 #define SI_W 0x22u
 #define SI_R 0x23u
 
-static int8_t gSi4732Present = -1;   /* -1 unknown, 0 no, 1 yes */
+static bool gSi4732Present;
 
 /* A missing ACK on the shared bus means there is no valid status byte. */
 static bool si_status(uint8_t *status)
@@ -27,14 +28,17 @@ static bool si_status(uint8_t *status)
 }
 
 /* Poll CTS for up to timeout_ms; false if no chip answers or it never clears. */
-static bool si_wait_cts(uint16_t timeout_ms)
+static bool si_wait_cts(uint16_t timeout_ms, bool completed)
 {
     uint8_t st;
-    for (uint16_t i = 0; i <= timeout_ms; i++) {
-        if (!si_status(&st))
-            return false;
-        if (st & 0x80u)
-            return true;
+    for (uint32_t i = 0; i <= timeout_ms; i++) {
+        // The receiver may briefly NACK its address after POWER_UP.
+        // Bound missing-device retries separately from the crystal timeout.
+        if (!si_status(&st)) {
+            if (i >= 4) return false;
+        } else if (st & 0x80u)
+            // ERR belongs to the previous command until another is accepted.
+            return !completed || !(st & 0x40u);
         SYSTEM_DelayMs(1);
     }
     return false;
@@ -51,37 +55,32 @@ static bool si_cmd(const uint8_t *cmd, uint8_t n)
 static bool si_resp(uint8_t *buf, uint8_t n)
 {
     I2C_Start();
-    I2C_Write(SI_R);
-    I2C_ReadBuffer(buf, n);   /* returns the byte count, no error path */
+    const bool ack = I2C_Write(SI_R) == 0;
+    if (ack) I2C_ReadBuffer(buf, n);
     I2C_Stop();
-    return true;
+    return ack && (buf[0] & 0xc0u) == 0x80u;
 }
 
 bool SI4732_Detect(void)
 {
-    if (gSi4732Present >= 0)
-        return gSi4732Present == 1;
-
-    gSi4732Present = 0;
-
-    /* POWER_UP: FM, crystal oscillator on, analog audio out */
-    static const uint8_t power_up[3] = { 0x01, 0x10, 0x05 };
-    static const uint8_t get_rev[1]  = { 0x10 };
-    static const uint8_t power_down[1] = { 0x11 };
-    uint8_t rev[9];
-
-    if (!si_wait_cts(5) || !si_cmd(power_up, sizeof(power_up)))
-        return false;
-    /* crystal start-up can take ~500 ms */
-    if (si_wait_cts(800) && si_cmd(get_rev, sizeof(get_rev)) &&
-        si_wait_cts(50) && si_resp(rev, sizeof(rev)) && rev[1] == 0x20)
-        gSi4732Present = 1;
-
-    si_wait_cts(50);
-    si_cmd(power_down, sizeof(power_down));
-    return gSi4732Present == 1;
+    if (gSi4732Present) return true;
+    static const uint8_t up[] = { 0x01, 0x11, 0x05 };  /* AM, as in SW Radio */
+    if (SI4732_Io(up, sizeof(up), NULL, 0, 800))
+        SI4732_CheckRevision();
+    SI4732_PowerDown();
+    return gSi4732Present;
 }
 
+bool SI4732_CheckRevision(void)
+{
+    static const uint8_t cmd = 0x10;
+    uint8_t rev[9];
+    if (!SI4732_Io(&cmd, 1, rev, sizeof(rev), 50) || rev[1] != 0x20)
+        return false;
+    // Only cache a confirmed part. A transient failure must allow a later retry.
+    gSi4732Present = true;
+    return true;
+}
 
 /* ------------------------------------------------------------------------
  * Receiver basics, as stock 8.02.16 (0x8019cac power-up, 0x8019e5c tune,
@@ -92,7 +91,7 @@ static uint8_t gSiMode;
 
 static bool si_run(const uint8_t *cmd, uint8_t n, uint16_t cts_ms)
 {
-    return si_wait_cts(20) && si_cmd(cmd, n) && si_wait_cts(cts_ms);
+    return si_wait_cts(20, false) && si_cmd(cmd, n) && si_wait_cts(cts_ms, true);
 }
 
 bool SI4732_SetProperty(uint16_t prop, uint16_t val)
@@ -143,7 +142,7 @@ bool SI4732_Rsq(uint8_t *rssi, uint8_t *snr)
 /* Raw command for the overlay apps: CTS, command, CTS (cts_ms), response. */
 bool SI4732_Io(const uint8_t *cmd, uint8_t n, uint8_t *resp, uint8_t rn, uint16_t cts_ms)
 {
-    if (!si_run(cmd, n, cts_ms))
+    if (!cmd || !n || (rn && !resp) || !si_run(cmd, n, cts_ms))
         return false;
     return rn == 0 || si_resp(resp, rn);
 }

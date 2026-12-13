@@ -63,7 +63,7 @@ static void BACKLIGHT_Sound(void)
 
 void BACKLIGHT_InitHardware(void)
 {
-    /* K10: RGB LCD backlight + PA13 keypad light, plain GPIO on/off only */
+    /* K10: separate RGB and PA13 outputs, plain GPIO on/off only */
 }
 
 void BACKLIGHT_UpdateTickless(void)

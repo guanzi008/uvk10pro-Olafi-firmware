@@ -133,7 +133,9 @@ def check(build, catalogue):
     live = [line for line in labels if line.startswith(("1胸2雄", "1中2重"))]
     assert live[0].startswith("1胸2雄") and live[-1].startswith("1中2重")
 
+    reads = []
     def asset(offset,dest,n,*_):
+        reads.append((offset,n))
         part=assets[offset:offset+n]
         if part: cpu.mem_write(dest,part)
         return len(part)
@@ -174,15 +176,27 @@ def check(build, catalogue):
     raw=(build/"apps/siradio.app").read_bytes()
     assets=raw[64+struct.unpack_from("<I",raw,8)[0]:]
     commands=[]; samples=[(40,12), (35,1), (38,10), (39,11)]
+    fault = None
+    attempts = 0
     def command(src,n,*_):
-        commands.append(bytes(cpu.mem_read(src,n)))
+        nonlocal attempts
+        cmd = bytes(cpu.mem_read(src,n))
+        commands.append(cmd)
+        if cmd[0] == 1:
+            attempts += 1
+            if fault == "POWER" or (fault == "transient" and attempts == 1):
+                return 0
+        if cmd[0] == 0x40:
+            assert len(cmd) == 6
+            if fault == "TUNE": return 0
+        if cmd[0] == 0x80 and fault == "SETUP": return 0
         return 1
     def response(dest,size,*_):
         cmd=commands[-1]
         reply=bytearray(size)
         if size:
             reply[0]=0x80
-            if cmd[0]==0x10: reply[1]=0x20
+            if cmd[0]==0x10: reply[1]=0xff if fault == "GET REV" else 0x20
             if cmd[0]==0x43:
                 reply[4:6]=bytes(samples.pop(0) if samples else (0,0))
             cpu.mem_write(dest,bytes(reply))
@@ -190,13 +204,22 @@ def check(build, catalogue):
     for name in ("app_backlight_on","app_cfg_save","ST7565_BlitScreen","app_draw_battery","app_serial_ctl","app_cycles_48mhz"):
         stub(name,lambda *_: 0)
     stub("K10_PROTO_SiRefclk",lambda *_: 32768)
-    stub("SI4732_LoadSsbPatch",lambda *_: 1)
+    stub("SI4732_LoadSsbPatch",lambda *_: int(fault != "PATCH"))
     stub(next(n for n in screen.sym if n.split(".")[0]=="si_run"),command)
-    for name in ("I2C_Start","I2C_Stop","I2C_Write","SCHEDULER_Cycles"):
+    for name in ("I2C_Start","I2C_Stop","I2C_Write","SCHEDULER_Cycles","SYSTICK_DelayUs"):
         stub(name,lambda *_: 0)
     stub(next(n for n in screen.sym if n.split(".")[0]=="I2C_ReadBuffer"),response)
     # Legacy FM state falls back to the saved AM frequency and 5 kHz step.
     saved = struct.pack("<HHIIBBB",9800,9650,7100000,14200000,0,4,0x80)
+    # Test the resident configuration migration used even by an old overlay.
+    base = 0x1a2000
+    screen.nor[base:base+64] = raw[:64]
+    screen.nor[base+64:base+79] = saved
+    screen.nor[base+80:base+96] = raw[20:36]
+    screen.call("app_cfg_load", 0x20005000, 15)
+    migrated = bytes(cpu.mem_read(0x20005000, 15))
+    assert migrated == saved[:12] + bytes([1]) + saved[13:], migrated
+    assert screen.nor[base+64:base+79] == saved
     stub("app_cfg_load",lambda addr,n,*_: cpu.mem_write(addr,saved))
     labels.clear()
     keys.extend(taps([0,15,0,14])+[19]*22+[13,19])
@@ -214,6 +237,33 @@ def check(build, catalogue):
     run("siradio")
     assert am_tunes()==[9650,150,30000,150], am_tunes()
     assert "SCAN <" in labels
+    # Persistent faults stop cleanly, never tune on failed identification.
+    # A failed boot can be retried via MENU and does not consume EXIT.
+    for fault in ("POWER","GET REV","PATCH","SETUP","TUNE","transient"):
+        attempts = 0
+        commands.clear()
+        labels.clear()
+        saved = struct.pack("<HHIIBBB",9800,9650,7100000,14200000,
+                            2 if fault=="PATCH" else 1,4,0x80)
+        keys.extend(taps([13] if fault=="transient" else [10,13])+[19])
+        run("siradio")
+        assert attempts == (2 if fault in ("PATCH", "transient") else 4), (fault,attempts)
+        if fault == "transient":
+            assert am_tunes() == [9650] and "AM" in labels
+        else:
+            assert fault in labels, (fault,labels)
+            assert commands[-1] == b"\x11"
+            if fault != "TUNE": assert not am_tunes()
+    fault = None
+    reads.clear()
+    labels.clear()
+    keys.extend(taps([11]*10+[13])+[19])
+    run("siradio")
+    lookups = sum(n == 32 for off,n in reads)
+    assert 0 < lookups <= 6, reads
+    assert any("31M Bcast" in s for s in labels)
+    print("SW: POWER/GET REV/PATCH/SETUP/TUNE, transient retry, band reads for 11 frames:", lookups)
+
     # Exercise the separate BK1080 app with its real UI and resident API.
     raw=(build/"apps/fm.app").read_bytes()
     assets=raw[64+struct.unpack_from("<I",raw,8)[0]:]

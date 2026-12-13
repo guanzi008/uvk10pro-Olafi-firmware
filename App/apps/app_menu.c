@@ -270,25 +270,6 @@ static void app_show_error(const app_header_t *header, uint8_t rc)
 _Static_assert(APP_SLOT_COUNT <= UINT8_MAX,
                "app menu slot indexes exceed uint8_t");
 
-uint8_t APP_MenuScanSlots(uint8_t *slots)
-{
-    uint8_t count = 0u;
-    for (uint8_t slot = 0; slot < APP_SLOT_COUNT; slot++)
-    {
-        app_header_t hdr;
-        if (APP_SlotInfo(slot, &hdr) == APP_OK &&
-#ifdef ENABLE_K10_ZH
-            !(slot == K10_FONT_SLOT && !memcmp(hdr.name, "K10Font", 8)) &&
-#endif
-            (hdr.flags & APP_FLAG_COMMITTED))
-        {
-            if (slots) slots[count] = slot;
-            ++count;
-        }
-    }
-    return count;
-}
-
 static uint8_t app_find_slot(const uint8_t slots[APP_SLOT_COUNT],
                              uint8_t count, uint8_t slot)
 {

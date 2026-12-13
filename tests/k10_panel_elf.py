@@ -170,7 +170,7 @@ def check(path):
     for declared in (4, 24):
         reply, = receive(0x02bc, declared, hello)
         assert len(reply) == 56 and reply[:4] == struct.pack("<HH", 0x02bd, 52)
-        expected_version = b"Olafi v0.3.5" if (path.parent / "OlafiLCD.bin").exists() else b"F4HWN v7.0.0"
+        expected_version = b"Olafi v1.0.0" if (path.parent / "OlafiLCD.bin").exists() else b"F4HWN v7.0.0"
         assert reply[4:20].rstrip(b"\0") == expected_version
         assert reply[22:24] == bytes(2) and reply[40:56] == bytes(16)
     assert receive(0x02c5,12,body(64,64)+record+bytes(64)) == [struct.pack("<HHI",0x2c6,4,64)]
@@ -283,11 +283,20 @@ def check(path):
         assert sum(int(state[p])<<i for i,p in enumerate(pins[:3])) == expected
 
     if olafi:
-        r.call("K10_RgbState", 4, 1)
-        r.call("K10_RgbState", 128, 1)  # a key during playback
-        assert not any(state.values())
-        r.call("K10_RgbState", 4, 0)
-        assert state[pins[0]] and not state[pins[3]]
+        assert state[pins[3]]
+        for index in range(8):
+            r.cpu.mem_write(r.sym["gSetting_k10_rgb"], bytes([index]))
+            r.call("K10_RgbState", 4, 1)  # suppress both pending RX and TX
+            for lit in (0, 1, 1, 0, 1):
+                r.call("K10_RgbState", 128, lit)
+                rgb = sum(int(state[p])<<i for i,p in enumerate(pins[:3]))
+                assert rgb == ((index or 7) if lit and index != 7 else 0)
+                assert state[pins[3]] == (lit and index == 7)
+            r.call("K10_RgbState", 4, 0)
+            assert state[pins[0]]
+        r.call("K10_RgbState", 2, 0)
+        r.call("K10_RgbState", 1, 0)
+        assert state[pins[3]] and not any(state[p] for p in pins[:3])
 
         # A complete low window followed by 8.14 V skips display level 2.
         r.cpu.mem_write(r.sym["gBatteryCalibration"], struct.pack("<6H", 1500, 1725, 1825, 1900, 2000, 2300))

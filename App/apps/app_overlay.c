@@ -19,6 +19,7 @@
  */
 
 #include "apps/app_overlay.h"
+#include "apps/app_menu.h"
 #ifdef ENABLE_K10
 #include "driver/si4732.h"
 #include "app/k10_proto.h"
@@ -188,6 +189,7 @@ static struct {
     bool shortcuts_cached;
     uint8_t shortcut_slots[APP_SHORTCUT_COUNT];   /* per position, 0xFF = none */
     uint8_t slot_revision;
+    uint8_t menu_count_plus_one; /* zero when invalid, including partial installs */
     /* Hand-off mailbox (RAM only): the slot to launch next, plus one (0 =
      * none); the message, its length and the sender's slot; whether the
      * running app was launched by a hand-off it has not read yet. */
@@ -795,6 +797,12 @@ static void app_cfg_load(uint8_t *buf, uint8_t len)
         PY25Q16_ReadBuffer(base + APP_CFG_OFFSET, buf, len);
     else
         memset(buf, 0xFF, len);
+#ifdef ENABLE_OLAFI
+    // SW Radio 2.x saved mode at byte 12. Migrate FM to AM in the
+    // overlay's own config so its frequency, controls and receiver agree.
+    if (len == 15 && buf[12] == 0 && !memcmp(name, "SW Radio", 9))
+        buf[12] = 1;
+#endif
 }
 static void app_cfg_save(const uint8_t *buf, uint8_t len)
 {
@@ -1409,6 +1417,7 @@ uint8_t APP_SlotRevision(void)
 void APP_NotifySlotChanged(void)
 {
     app_state.shortcuts_cached = false;
+    app_state.menu_count_plus_one = 0;
     app_state.slot_revision++;
 #ifdef ENABLE_K10_ZH
     ZH_RefreshLanguage();
@@ -1506,6 +1515,30 @@ uint8_t APP_SlotInfo(uint8_t slot, app_header_t *out_header)
     /* Slot info returns the raw header even when its magic is invalid. */
     PY25Q16_ReadBuffer(APP_SLOT_BASE(slot), h, sizeof(*h));
     return (h->magic == APP_MAGIC) ? APP_OK : APP_ERR_MAGIC;
+}
+
+uint8_t APP_MenuScanSlots(uint8_t *slots)
+{
+    // Redrawing the count must not read all 46 NOR headers on every key.
+    // Listing slots still rechecks the actual headers in installation order.
+    if (!slots && app_state.menu_count_plus_one)
+        return app_state.menu_count_plus_one - 1u;
+    uint8_t count = 0u;
+    for (uint8_t slot = 0; slot < APP_SLOT_COUNT; slot++)
+    {
+        app_header_t hdr;
+        if (APP_SlotInfo(slot, &hdr) == APP_OK &&
+#ifdef ENABLE_K10_ZH
+            !(slot == K10_FONT_SLOT && !memcmp(hdr.name, "K10Font", 8)) &&
+#endif
+            (hdr.flags & APP_FLAG_COMMITTED))
+        {
+            if (slots) slots[count] = slot;
+            ++count;
+        }
+    }
+    app_state.menu_count_plus_one = count + 1u;
+    return count;
 }
 
 /* APP_FLAG_SAVE_SCREEN: the screen the app left in the display buffers replaces
@@ -2093,6 +2126,7 @@ uint8_t APP_SlotWrite(uint8_t slot, uint32_t offset, const uint8_t *data, uint32
     PY25Q16_WriteBuffer(APP_SLOT_BASE(slot) + offset, data, len, false);
     PY25Q16_InvalidateCache();
     app_state.shortcuts_cached = false;
+    app_state.menu_count_plus_one = 0;
     return APP_OK;
 }
 

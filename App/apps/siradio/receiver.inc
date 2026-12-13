@@ -1,23 +1,16 @@
 /* K10 board specific Si4732 sequencing. The SW Radio overlay owns the UI,
  * persisted configuration and station data. All tuner state belongs to its caller. */
 #include "apps/siradio/receiver.h"
-#include "external/printf/printf.h"
 
-static void si_property(uint16_t p, uint16_t v)
-{
-    const uint8_t c[] = {0x12,0,p>>8,p,v>>8,v};
-    SI4732_Io(c,sizeof(c),NULL,0,20);
-}
 static void si_down(struct app_si_receiver *r)
 {
-    const uint8_t c=0x11;
-    if (r->powered) SI4732_Io(&c,1,NULL,0,20);
+    if (r->powered) SI4732_PowerDown();
     r->powered=0;
 }
 static void si_bw(struct app_si_receiver *r)
 {
-    si_property(r->mode == M_AM ? 0x3102 : 0x0101,
-                    (r->mode == M_AM ? 0x0100 : 0x9010) | r->bandwidth);
+    SI4732_SetProperty(r->mode == M_AM ? 0x3102 : 0x0101,
+                (r->mode == M_AM ? 0x0100 : 0x9010) | r->bandwidth);
 }
 static void si_att(struct app_si_receiver *r)
 {
@@ -28,80 +21,76 @@ static void si_tune(struct app_si_receiver *r)
 {
     uint32_t hz=r->hz;
     uint8_t c[6];
-    uint8_t n = 5;
-    c[0] = 0x40; c[1] = 0x01; c[4] = 0; c[5] = 0;
+
+    c[0] = 0x40; c[1] = 0x01; c[4] = 0;
     uint16_t v;
     if (r->mode >= M_LSB) {
         const uint32_t k = (hz + 500u) / 1000u;
         v = (uint16_t)k;
         c[1] = r->mode == M_USB ? 0x80 : 0x40;
-        c[5] = k >= 1800u;
-        n = 6;
-        si_property(0x0100, (uint16_t)(int16_t)((int32_t)hz - (int32_t)(k * 1000u) + r->bfo));   /* SSB_BFO */
+
+        SI4732_SetProperty(0x0100, (uint16_t)(int16_t)((int32_t)hz - (int32_t)(k * 1000u) + r->bfo));   /* SSB_BFO */
     } else {
         v = (uint16_t)(hz / 1000u);
     }
+    c[5] = v >= 1800u;
     c[2] = (uint8_t)(v >> 8); c[3] = (uint8_t)v;
-    SI4732_Io(c, n, 0, 0, 100);
+    // AM_TUNE_FREQ takes five argument bytes including both ANTCAP bytes.
+    if (!SI4732_Io(c, sizeof(c), NULL, 0, 100)) {
+        r->error = SI_TUNE;
+        r->ok = false;
+    }
 }
-static void si_open(const app_api_t *api,struct app_si_receiver *r)
+
+static void si_open(struct app_si_receiver *r)
 {
-    uint32_t start=api->cycles_48mhz();
+    const bool ssb = r->mode >= M_LSB;
+    const uint8_t up[] = { 0x01, ssb ? 0x31 : 0x11, 0x05 };
+    const uint8_t ctl[] = { 0x80, 0x04 }, set[] = { 0x81, 0x04 };
+    r->ok = false;
     si_down(r);
-    const uint8_t m = r->mode;
-    const uint8_t c[3] = { 0x01, (m >= M_LSB) ? 0x31 : 0x11, 0x05 };
-    r->powered = 1; /* A timed-out power-up or incomplete patch still needs POWER_DOWN. */
-    r->ok = SI4732_Io(c, 3, 0, 0, 800);
-    uint32_t up = api->cycles_48mhz();
-    if (r->ok && (r->mode >= M_LSB)) r->ok = api->si_patch();
-    uint32_t patched = api->cycles_48mhz();
-    uint8_t rev[9];
-    static const uint8_t getRev[] = { 0x10 };
-    if (r->ok) r->ok = SI4732_Io(getRev, 1, rev, sizeof(rev), 50) &&
-                     !(rev[0] & 0x40u) && rev[1] == 0x20;
-    if (!r->ok) { si_down(r); return; }
-    si_property(0x4000, 63);                                  /* RX_VOLUME */
-    {   /* GPO2 = AM/SW antenna path (stock 0x8019ee0): high for AM/SSB */
-        static const uint8_t ctl[2] = { 0x80, 0x04 };
-        const uint8_t set[2] = { 0x81, 0x04 };
-        SI4732_Io(ctl, 2, 0, 0, 20);
-        SI4732_Io(set, 2, 0, 0, 20);
-    }
-    si_property(0x3302, 0);  /* soft mute off */
-    si_property(0x3103, 0x7800);
-    si_property(0x0201, api->si_refclk());
-    si_att(r);
-    si_bw(r);
-    si_tune(r);
-    /* Bench record over an open USB connection only. Read TUNE_STATUS to
-     * distinguish an accepted command from the receiver reaching the station. */
-    if ((r->mode >= M_LSB) && api->serial_ctl && (api->serial_ctl(APP_SERIAL_USB, 0) & APP_SERIAL_HOST)) {
-        static const uint8_t status[] = { 0x42, 0 };
-        uint8_t reply[8];
-        uint32_t tuned = api->cycles_48mhz();
-        uint16_t khz = (r->hz + 500u) / 1000u;
-        bool ready;
-        do {
-            ready = SI4732_Io(status, 2, reply, sizeof(reply), 20) && (reply[0] & 0xc1u) == 0x81u &&
-                    (uint16_t)((reply[2] << 8) | reply[3]) == khz;
-        } while (!ready && api->cycles_48mhz() - tuned < 4800000u);
-        uint32_t record[] = { 0x31525753u, up - start, patched - up, tuned - start,
-                              api->cycles_48mhz() - start, ready ? khz : 0u };
-        api->serial_write(APP_SERIAL_USB, record, sizeof(record));
+    for (unsigned attempt = 0; attempt < 2; ++attempt) {
+        if (attempt) SYSTEM_DelayMs(20);
+        r->powered = true;
+        r->error = SI_POWER;
+        if (!SI4732_Io(up, sizeof(up), NULL, 0, 800)) goto failed;
+        // AN332: XOSCEN requires 500 ms before the first tune. Count the
+        // patch transfer against this time. Never spin waiting for a clock.
+        uint32_t start = SCHEDULER_Cycles();
+        r->error = SI_PATCH;
+        if (ssb && !SI4732_LoadSsbPatch()) goto failed;
+        uint32_t elapsed = (SCHEDULER_Cycles() - start) / 48000u;
+        if (elapsed < 500u) SYSTEM_DelayMs(500u - elapsed);
+        r->error = SI_REV;
+        if (!SI4732_CheckRevision()) goto failed;
+        r->error = SI_SETUP;
+        if (!SI4732_SetProperty(0x4000, 63) ||
+            !SI4732_Io(ctl, 2, NULL, 0, 20) || !SI4732_Io(set, 2, NULL, 0, 20) ||
+            !SI4732_SetProperty(0x0201, K10_PROTO_SiRefclk())) goto failed;
+        SI4732_SetProperty(0x3302, 0);
+        SI4732_SetProperty(0x3103, 0x7800);
+        si_att(r);
+        si_bw(r);
+        r->ok = true;
+        r->error = SI_OK;
+        si_tune(r);
+        if (r->ok) return;
+    failed:
+        si_down(r);
+        // LoadSsbPatch already retries hardware failures at normal bus speed.
+        if (r->error == SI_PATCH) break;
     }
 }
-static const app_api_t app_api;
 static void app_si_control(unsigned op,struct app_si_receiver *r)
 {
     uint8_t resp[8];
     if (r->mode == M_FM || r->mode >= M_N) {
-        // An earlier SW Radio can still have FM selected in its saved state.
         si_down(r);
         r->ok = r->seeking = r->has_group = false;
         return;
     }
     switch(op) {
-    case SI_RX_OPEN: si_open(&app_api,r); break;
+    case SI_RX_OPEN: si_open(r); break;
     case SI_RX_CLOSE: si_down(r); break;
     case SI_RX_TUNE: si_tune(r); break;
     case SI_RX_BW: si_bw(r); break;
@@ -115,7 +104,7 @@ static void app_si_control(unsigned op,struct app_si_receiver *r)
     }
     case SI_RX_SEEK_DOWN: case SI_RX_SEEK_UP: {
         const uint8_t cmd[]={0x41,op==SI_RX_SEEK_UP?12:4,0,0,0,r->hz>1800000};
-        si_property(0x3402,r->spacing/1000u);
+        SI4732_SetProperty(0x3402,r->spacing/1000u);
         r->seeking=SI4732_Io(cmd,6,NULL,0,50);
         break;
     }

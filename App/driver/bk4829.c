@@ -478,37 +478,31 @@ void BK4819_ToggleGpioOut(BK4819_GPIO_PIN_t Pin, bool bSet)
 }
 
 #ifdef ENABLE_K10
-/* The RGB LED is the LCD backlight (stock 0x801a710: it switches together
- * with the backlight, red on TX, green on RX, the menu colour otherwise).
- * PA13 is the keypad light. Plain GPIO, no PWM: the DMA PWM flickered and
- * was audible. */
-static uint8_t k10_rgb_flags;   /* bit0 RX, bit1 TX, bit7 backlight on */
+/* PB6/PA15/PB5 and PA13 are independent outputs. Normal backlight events
+ * must not be interpreted as RX/TX indications. Broadcast applications can
+ * renew the display timer but never request an indicator. */
+static uint8_t k10_rgb_flags;
 
 static void k10_rgb_apply(void)
 {
-    bool r = false, g = false, b = false;
-    // While listening, suppress the outputs even when an app renews the timer.
-    const uint8_t flags = (k10_rgb_flags & K10_RGB_BROADCAST) ? 0 : k10_rgb_flags;
-    if (flags & 0x80u) {
-        if (flags & 2u)      r = true;
-        else if (flags & 1u) g = true;
-        else {
-            const uint8_t mask = gSetting_k10_rgb ? gSetting_k10_rgb : 7;
-            r = mask & 1;
-            g = mask & 2;
-            b = mask & 4;
-        }
-    } else if (flags & 2u) {
-        r = true;   /* allow red LED pulse in deep sleep / TX when backlight is off */
-    }
-    if (r) LL_GPIO_SetOutputPin(GPIOB, LL_GPIO_PIN_6);  else LL_GPIO_ResetOutputPin(GPIOB, LL_GPIO_PIN_6);
-    if (g) LL_GPIO_SetOutputPin(GPIOA, LL_GPIO_PIN_15); else LL_GPIO_ResetOutputPin(GPIOA, LL_GPIO_PIN_15);
-    if (b) LL_GPIO_SetOutputPin(GPIOB, LL_GPIO_PIN_5);  else LL_GPIO_ResetOutputPin(GPIOB, LL_GPIO_PIN_5);
-#ifndef ENABLE_OLAFI
-    if (flags & 0x80u) LL_GPIO_SetOutputPin(GPIOA, LL_GPIO_PIN_13);
-    else
+    const bool lit = (k10_rgb_flags & 0x80u) != 0;
+    const bool broadcast = (k10_rgb_flags & K10_RGB_BROADCAST) != 0;
+    const unsigned signal = broadcast ? 0u : k10_rgb_flags & 3u;
+    const uint8_t color = gSetting_k10_rgb ? gSetting_k10_rgb : 7u;
+    uint8_t rgb = (signal & 2u) ? 1u : lit ? ((signal & 1u) ? 2u : color) : 0u;
+#ifdef ENABLE_OLAFI
+    // RGB panel: gate the auxiliary output on actual radio activity.
+    // Mono panel: PA13 follows the timer and only the indicator uses RGB.
+    const bool mono = gSetting_k10_rgb == 7u;
+    const bool aux = mono ? lit : signal != 0;
+    if (mono && !signal) rgb = 0;
+#else
+    const bool aux = lit;
 #endif
-        LL_GPIO_ResetOutputPin(GPIOA, LL_GPIO_PIN_13);
+    if (rgb & 1) LL_GPIO_SetOutputPin(GPIOB, LL_GPIO_PIN_6);  else LL_GPIO_ResetOutputPin(GPIOB, LL_GPIO_PIN_6);
+    if (rgb & 2) LL_GPIO_SetOutputPin(GPIOA, LL_GPIO_PIN_15); else LL_GPIO_ResetOutputPin(GPIOA, LL_GPIO_PIN_15);
+    if (rgb & 4) LL_GPIO_SetOutputPin(GPIOB, LL_GPIO_PIN_5);  else LL_GPIO_ResetOutputPin(GPIOB, LL_GPIO_PIN_5);
+    if (aux) LL_GPIO_SetOutputPin(GPIOA, LL_GPIO_PIN_13); else LL_GPIO_ResetOutputPin(GPIOA, LL_GPIO_PIN_13);
 }
 
 void K10_RgbState(uint8_t bit, bool on)

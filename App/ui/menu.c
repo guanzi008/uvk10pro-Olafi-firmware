@@ -1928,6 +1928,12 @@ void UI_DisplayMenu(void)
             break;
 #endif
         case MENU_K10_RGB: {
+#ifdef ENABLE_OLAFI
+            if (gSubMenuSelection == 7) {
+                strcpy(String, LCD_STR("Mono", "单色"));
+                break;
+            }
+#endif
             static const char colors[][8] = {LCD_LABEL(L_WHITE, "White", "白"), LCD_LABEL(L_RED, "Red", "红"), LCD_LABEL(L_GREEN, "Green", "绿"), LCD_LABEL(L_YELLOW, "Yellow", "黄"), LCD_LABEL(L_BLUE, "Blue", "蓝"), LCD_LABEL(L_MAGENTA, "Magenta", "紫"), LCD_LABEL(L_CYAN, "Cyan", "青")};
             FW_ASSETS_STRCPY(String, colors, (unsigned)gSubMenuSelection < 7 ? gSubMenuSelection : 0);
             break;

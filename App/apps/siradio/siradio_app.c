@@ -37,6 +37,7 @@ struct globals {
     int8_t scan;
     char     in[6];
     cfg_t    c;
+    struct { uint16_t low, high; char name[28]; } band;
     const app_api_t *A;
 };
 static struct globals g;
@@ -72,12 +73,12 @@ static void tune(void) { control(SI_RX_TUNE); }
 static void powerUp(void)
 {
     readStep();
-    if (isSsb()) {
-        A->display_clear();
-        A->print_normal(LCD_STR("Loading SSB patch...", "加载单边带补丁"),0,127,2);
-        A->blit_full();
-    }
+    A->audio_path(false);
+    A->display_clear();
+    A->print_normal(isSsb() ? "SSB PATCH..." : "Si4732 AM...", 0, 127, 2);
+    A->blit_full();
     control(SI_RX_OPEN);
+    if (g.rx.ok) A->audio_path(true);
 }
 
 /* ------------------------------------------------------------------- UI */
@@ -119,7 +120,7 @@ static void drawFreq(void)
         *A->append_i32(b,g.rx.bfo)=0;
         A->print_tiny(b,100,30,false,true);
     }
-    A->blit_page(3); A->blit_page(4);
+    // The enclosing draw() flushes the finished frame once.
 }
 
 static void drawRsq(bool blit)
@@ -139,7 +140,11 @@ static void draw(void)
     char b[40], *o;
     A->display_clear(); drawStatus();
     if (!g.rx.ok || g.entry) {
-        if (!g.rx.ok) A->print_normal(LCD_STR("Si4732 not ready","芯片未就绪"),0,127,2);
+        if (!g.rx.ok) {
+            static const char errors[][9] = {"Si4732", "POWER", "PATCH", "GET REV", "TUNE", "SETUP"};
+            A->print_normal(errors[g.rx.error <= SI_SETUP ? g.rx.error : 0],0,127,1);
+            A->print_normal(LCD_STR("MENU: Retry","MENU 重试"),0,127,4);
+        }
         else {
             o=put(b,"> ");
             for (unsigned i=0;i<g.inLen;++i) *o++=g.in[i];
@@ -153,13 +158,19 @@ static void draw(void)
     o=putu(put(o," ATT "),g.rx.att);
     o=put(put(o," BW "),isSsb()?kBwSsb[g.c.bw[1]]:kBwAm[g.c.bw[0]]);
     *o=0; centered(b,36);
-    {
-        struct {uint16_t low, high; char name[28];} band;
-        unsigned khz=g.c.hz[g.c.mode]/1000;
-        for (unsigned i=0;i<STEP_OFFSET;i+=sizeof(band)) {
-            if (A->asset_read(i,&band,sizeof(band))!=sizeof(band)) break;
-            if (khz>=band.low && khz<=band.high) { band.name[27]=0; centered(band.name,50); break; }
-        }
+    const unsigned khz = g.c.hz[g.c.mode] / 1000u;
+    unsigned lo = 0, hi = STEP_OFFSET / sizeof(g.band);
+    while (khz < g.band.low || khz > g.band.high) {
+        if (lo == hi) break;
+        unsigned mid = (lo + hi) / 2;
+        if (A->asset_read(mid * sizeof(g.band), &g.band, sizeof(g.band)) != sizeof(g.band))
+            break;
+        if (khz < g.band.low) hi = mid;
+        else lo = mid + 1;
+    }
+    if (khz >= g.band.low && khz <= g.band.high) {
+        g.band.name[27] = 0;
+        centered(g.band.name, 50);
     }
     drawRsq(false); A->blit_full();
 }
@@ -191,6 +202,12 @@ static void mode(uint8_t next)
 
 static void onKey(uint8_t k)
 {
+    if (!g.rx.ok) {
+        if (k == APP_KEY_MENU) powerUp();
+        if (k == APP_KEY_0) mode(isSsb() ? M_AM : M_LSB);
+        if (k == APP_KEY_EXIT) g.running = false;
+        return;
+    }
     if (g.entry) {
         if (k<=APP_KEY_9 && g.inLen<sizeof(g.in)) g.in[g.inLen++]='0'+k;
         else if (k==APP_KEY_EXIT) { if (g.inLen) --g.inLen; else g.entry=false; }
@@ -222,7 +239,6 @@ static void onKey(uint8_t k)
         control(SI_RX_ATT); break;
     }
     case APP_KEY_STAR: case APP_KEY_3: case APP_KEY_9:
-        if (!g.rx.ok) break;
         g.scan = k == APP_KEY_9 ? -1 : 1;
         g.candidate = false;
         g.rx.bfo = 0;
@@ -299,7 +315,6 @@ void app_main(const app_api_t *api)
     }
     load();
     A->set_af(APP_AF_MUTE);                 /* BK4829 quiet, Si4732 owns the speaker */
-    A->audio_path(true);
     powerUp();
 
     g.running = g.meter = true;
@@ -324,10 +339,13 @@ void app_main(const app_api_t *api)
             heldMs = (uint16_t)(heldMs + 50u);
             if (heldMs >= 400u) { onKey(key); dirty=true; }   /* repeat: frequency lines only */
         }
+        if (!g.rx.ok) { g.scan = 0; g.entry = false; }
         const bool saver = key == APP_KEY_SAVER;
         if (dirty && !saver) { draw(); dirty = false; t = 0; }
-        else if (++t >= (g.scan ? 4 : 10)) {
+        else if (g.rx.ok && (g.scan || (!saver && !g.entry && g.meter)) &&
+                 ++t >= (g.scan ? 4 : 10)) {
             t = 0;
+            uint8_t oldRssi = g.rx.rssi, oldSnr = g.rx.snr;
             control(SI_RX_SIGNAL);
             if (g.scan) {
                 // Confirm twice at one frequency, polling keys between samples.
@@ -337,9 +355,10 @@ void app_main(const app_api_t *api)
                 } else {
                     g.candidate = false;
                     stepTune(g.scan);
+                    if (!g.rx.ok) g.scan = 0;
                 }
                 dirty = true;
-            } else if (!saver && !g.entry && g.rx.ok) drawRsq(true);
+            } else if (g.rx.rssi != oldRssi || g.rx.snr != oldSnr) drawRsq(true);
         }
         if (!g.running) break;
         for (uint8_t i = 0; i < 5; i++) { A->delay_ms(10); A->backlight_update(); }

@@ -65,7 +65,11 @@ MENU_SETTING(MENU_K10_PROGRAM, gK10ChannelProgramming, 0, 1)
 #ifdef ENABLE_K10_ZH
 MENU_SETTING(MENU_K10_LANGUAGE, gK10EnglishPreference, 0, 1)
 #endif
+#ifdef ENABLE_OLAFI
+MENU_SETTING(MENU_K10_RGB, gSetting_k10_rgb, 0, 7)
+#else
 MENU_SETTING(MENU_K10_RGB, gSetting_k10_rgb, 0, 6)
+#endif
 MENU_SETTING(MENU_K10_GPS, gSetting_k10_gps, 0, ARRAY_SIZE(gSubMenu_OFF_ON) - 1)
 MENU_SETTING(MENU_K10_BLE, gSetting_k10_ble, 0, ARRAY_SIZE(gSubMenu_OFF_ON) - 1)
 MENU_SETTING(MENU_K10_TZ, gK10TzIdx, 0, 52)

@@ -18,13 +18,17 @@
 
 uint8_t gK10EnglishPreference;
 static bool font_pack_ready;
-#ifndef ENABLE_OLAFI
+#ifdef ENABLE_OLAFI
+// Cache offsets only. Strings stay in NOR and retain caller-specific clipping.
+static uint16_t label_index[8][2];
+#else
 static bool pinyin_ready;
 #endif
 
 void ZH_RefreshLanguage(void)
 {
 #ifdef ENABLE_OLAFI
+    memset(label_index, 0, sizeof(label_index));
     uint32_t header[4];
     PY25Q16_ReadBufferPhysical(OLAFI_RES_BASE, header, sizeof(header));
     font_pack_ready = header[0] == OLAFI_RES_MAGIC && header[1] == OLAFI_PAYLOAD_CRC &&
@@ -285,23 +289,30 @@ void ZH_Label(char *dst, uint32_t size, const char *src, uint32_t width)
     if (!gK10English) {
         unsigned lo = 0, hi = OLAFI_LABEL_COUNT;
         const uint32_t base = OLAFI_RES_BASE + OLAFI_RES_HEADER_SIZE + OLAFI_LABEL_OFFSET;
-        while (lo < hi) {
+        uint16_t *entry = label_index[hash & 7u];
+        uint16_t offset = entry[0] == hash ? entry[1] : 0;
+        while (!offset && lo < hi) {
             unsigned mid = (lo + hi) / 2;
             uint16_t record[2];
             PY25Q16_ReadBufferPhysical(base + mid*4u, record, sizeof(record));
             if (hash < record[0]) hi = mid;
             else if (hash > record[0]) lo = mid + 1;
             else {
-                PY25Q16_ReadBufferPhysical(base + record[1], dst, size-1);
-                dst[size-1] = 0;
-                for (unsigned i=0; dst[i]; ++i) {
-                    if ((uint8_t)dst[i] >= 0x80) {
-                        if (!dst[i+1]) { dst[i]=0; break; }
-                        ++i;
-                    }
-                }
-                return;
+                entry[0] = hash;
+                offset = entry[1] = record[1];
+                break;
             }
+        }
+        if (offset) {
+            PY25Q16_ReadBufferPhysical(base + offset, dst, size-1);
+            dst[size-1] = 0;
+            for (unsigned i=0; dst[i]; ++i) {
+                if ((uint8_t)dst[i] >= 0x80) {
+                    if (!dst[i+1]) { dst[i]=0; break; }
+                    ++i;
+                }
+            }
+            return;
         }
     }
     if (n >= size) n=size-1;

@@ -14,6 +14,22 @@ def check(build):
     r.nor[RESOURCE:RESOURCE+len(pack)] = pack
     r.call("ZH_RefreshLanguage")
     cpu, ee = r.cpu, r.sym["gEeprom"]
+    reads = []
+    bus = r.sym["PY25Q16_ReadBufferPhysical"] & ~1
+    hook = cpu.hook_add(UC_HOOK_CODE, lambda *_: reads.append(cpu.reg_read(REGS[0])), begin=bus,end=bus)
+    def label(size):
+        reads.clear()
+        r.call("ZH_Label", SCRATCH+64, size, r.put("RGB"), 8)
+        return bytes(cpu.mem_read(SCRATCH+64, size)).split(b"\0",1)[0].decode("gb2312")
+    first = label(16)
+    cold = len(reads)
+    assert cold > 1 and first != "RGB", (first,cold)
+    assert label(16) == first and len(reads) == 1
+    assert label(4) == first[:1] and len(reads) == 1
+    r.call("ZH_RefreshLanguage")
+    assert label(16) == first and len(reads) == cold
+    cpu.hook_del(hook)
+    print("Chinese label", first, "NOR reads cold/warm:", cold, 1)
     cpu.mem_map(0x50000000, 0x3000)  # K10 RGB GPIO writes during TX
     vfo, size, channel, rx, dw, apps, position, cat_apps, cat_gps = layout(build, [
         "offsetof(__typeof__(gEeprom), VfoInfo)", "sizeof(VFO_Info_t)",
@@ -307,8 +323,26 @@ def check(build):
     r.call("MENU_AcceptSetting")
     assert r.byte("gSetting_set_pwr") == 2 and r.byte("gFlagResetVfos") and r.byte("gRequestSaveSettings")
 
+    display, rgb = layout(build, ["CAT_DISPLAY", "MENU_K10_RGB"])
+    menu(display, rgb)
+    r.set_byte("gSubMenuSelection", 7)
+    expect("单色")
+    r.call("MENU_AcceptSetting")
+    assert r.byte("gSetting_k10_rgb") == 7
     menu(cat_apps, apps)
+    header_reads = []
+    def count_reads(cpu, address, length, _):
+        if 0x1a2000 <= cpu.reg_read(REGS[0]) < 0x1fe000:
+            header_reads.append(cpu.reg_read(REGS[0]))
+    rd = r.sym["PY25Q16_ReadBuffer"] & ~1
+    cpu.hook_add(UC_HOOK_CODE, count_reads, begin=rd, end=rd)
+    r.call("APP_NotifySlotChanged")
     expect("0 个")
+    assert len(header_reads) == 46, len(header_reads)
+    header_reads.clear()
+    expect("0 个")
+    assert not header_reads, header_reads
+    print("Apps menu: 46 header reads on invalidation, 0 on redraw")
     slot(0,"SMS"); slot(13,"MDC"); slot(3,"Pending",False); slot(45,"K10Font")
     r.call("APP_NotifySlotChanged")
     expect("2 个")
