@@ -793,6 +793,9 @@ void MENU_AcceptSetting(void)
             gEeprom.CROSS_BAND_RX_TX = (gEeprom.TX_VFO + 1) * ((gSubMenuSelection & 2) > 0);
 #endif
 
+#ifdef ENABLE_OLAFI
+            ACTION_CommitRxMode();
+#else
             #ifdef ENABLE_FEAT_F4HWN
                 gDW = gEeprom.DUAL_WATCH;
                 gCB = gEeprom.CROSS_BAND_RX_TX;
@@ -801,6 +804,7 @@ void MENU_AcceptSetting(void)
 
             gFlagReconfigureVfos = true;
             gUpdateStatus        = true;
+#endif
             break;
 
         #ifdef ENABLE_VOICE

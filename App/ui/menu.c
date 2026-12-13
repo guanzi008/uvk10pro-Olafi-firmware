@@ -982,7 +982,7 @@ static void UI_MENU_DrawFixedCapsule(const char *text, uint8_t cap_left,
     const uint16_t edge     = (uint16_t)0x3Eu << shift;
     const uint16_t body     = (uint16_t)0x7Fu << shift;
 
-    GUI_DisplaySmallest(text, tx, y, false, true);
+    GUI_DrawTiny(text, tx, y);
 
     gFrameBuffer[page][cap_left] ^= (uint8_t)edge;
     for (uint8_t x = (uint8_t)(cap_left + 1u); x < cap_right; x++)
@@ -1130,7 +1130,7 @@ void UI_DisplayMenu(void)
     if (name[bytes])
         ZH_Draw(name + bytes, 0, 47, 14, 7);
     if (gIsInSubMenu)
-        GUI_DisplaySmallest(">", 42, 34, false, true);
+        GUI_DrawTiny(">", 42, 34);
     sprintf(String, "%2u/%u", gMenuCursor + 1u, gMenuListCount);
     UI_PrintStringSmallNormal(String, 2, 47, 6);
 #elif !defined(ENABLE_CUSTOM_MENU_LAYOUT)

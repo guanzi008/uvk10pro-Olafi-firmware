@@ -49,7 +49,7 @@ static void olafi_draw_tone(uint8_t x, uint8_t y, char side, const FREQ_Config_t
     } else {
         return;
     }
-    GUI_DisplaySmallest(text, x, y, false, true);
+    GUI_DrawTiny(text, x, y);
 }
 
 static void olafi_draw_vfo(unsigned v, uint8_t line, bool selected, bool active)
@@ -73,7 +73,7 @@ static void olafi_draw_vfo(unsigned v, uint8_t line, bool selected, bool active)
     } else {
         sprintf(text, "F%u", vfo->Band + 1u);
     }
-    GUI_DisplaySmallest(text, 1, (line + 1u) * 8u, false, true);
+    GUI_DrawTiny(text, 1, (line + 1u) * 8u);
 
     if (VfoState[v] != VFO_STATE_NORMAL && VfoState[v] < _VFO_STATE_LAST_ELEMENT) {
         UI_LoadText(text, sizeof(text), (UI_Text_t)(UI_TEXT_VFO_NORMAL + VfoState[v]));
@@ -126,11 +126,11 @@ static void olafi_draw_vfo(unsigned v, uint8_t line, bool selected, bool active)
         int end = 1 + olafi_format_mhz(text + 1, tx > rx ? tx - rx : rx - tx);
         for (unsigned i = 0; i < 2 && text[end-1] == '0'; ++i)
             text[--end] = 0;
-        GUI_DisplaySmallest(text, 0, y, false, true);
+        GUI_DrawTiny(text, 0, y);
     }
     sprintf(text, "%s %c %c%c", mod, "LMH"[RADIO_K10PowerLevel(vfo->OUTPUT_POWER)],
             vfo->CHANNEL_BANDWIDTH == BANDWIDTH_WIDE ? 'W' : 'N', vfo->FrequencyReverse ? 'R' : ' ');
-    GUI_DisplaySmallest(text, 44, y, false, true);
+    GUI_DrawTiny(text, 44, y);
     olafi_draw_tone(76, y, 'R', vfo->pRX);
     olafi_draw_tone(104, y, 'T', vfo->pTX);
 }
@@ -159,19 +159,20 @@ static void olafi_draw_main(void)
     if (gEeprom.KEY_LOCK && gKeypadLocked) {
         ZH_DrawSmall(LCD_STR("Hold # to unlock", "长按井键解锁"), 0, 127, 24, 7);
     } else if (gDTMF_InputMode) {
-        GUI_DisplaySmallest(gDTMF_InputBox, 2, 25, false, true);
+        GUI_DrawTiny(gDTMF_InputBox, 2, 25);
     } else if (gSetting_live_DTMF_decoder && gDTMF_RX_live[0]) {
-        GUI_DisplaySmallest(gDTMF_RX_live, 2, 25, false, true);
+        center_line = CENTER_LINE_DTMF_DEC; // Let the 500 ms expiry timer run.
+        GUI_DrawTiny(gDTMF_RX_live, 2, 25);
     } else if (gCurrentFunction == FUNCTION_TRANSMIT) {
         const unsigned power = RADIO_K10PowerLevel(gCurrentVfo->OUTPUT_POWER);
         sprintf(text, "TX %c", "LMH"[power]);
-        GUI_DisplaySmallest(text, 1, 25, false, true);
+        GUI_DrawTiny(text, 1, 25);
         for (unsigned i = 0; i < 3u * (power + 1u); ++i)
             memset(&gFrameBuffer[3][24u + i*5u], 0x3e, 4);
 #ifdef ENABLE_AUDIO_BAR
         if (gSetting_mic_bar) {
             center_line = CENTER_LINE_AUDIO_BAR;
-            GUI_DisplaySmallest("MIC", 72, 25, false, true);
+            GUI_DrawTiny("MIC", 72, 25);
             olafi_draw_mic_level(3);
         }
 #endif
@@ -190,10 +191,10 @@ static void olafi_draw_main(void)
         }
     } else if (gOlafiMailbox.unread) {
         sprintf(text, "SMS %u", gOlafiMailbox.unread);
-        GUI_DisplaySmallest(text, 2, 25, false, true);
+        GUI_DrawTiny(text, 2, 25);
     } else if (gOlafiMdcTime && SCHEDULER_GetTick10ms() - gOlafiMdcTime < 500u) {
         sprintf(text, "MDC %04X", gOlafiMdcHeard);
-        GUI_DisplaySmallest(text, 2, 25, false, true);
+        GUI_DrawTiny(text, 2, 25);
     } else if (gScanStateDir != SCAN_OFF) {
         ZH_DrawSmall(LCD_STR("Scanning", "扫描"), 0, 127, 24, 7);
     } else {
@@ -203,13 +204,13 @@ static void olafi_draw_main(void)
                 sprintf(text, "%c%d", 'A' + v, gK10VfoRssi[v]);
             else
                 sprintf(text, "%c---", 'A' + v);
-            GUI_DisplaySmallest(text, beacon ? v * 20 : (v ? 40 : 2), 25, false, true);
+            GUI_DrawTiny(text, beacon ? v * 20 : (v ? 40 : 2), 25);
         }
         if (K10_Clock_Utc()) {
             k10_tm_t local;
             K10_Clock_Split(K10_Clock_Local(), &local);
             sprintf(text, "%02u:%02u", local.hour, local.min);
-            GUI_DisplaySmallest(text, beacon ? 108 : 106, 25, false, true);
+            GUI_DrawTiny(text, beacon ? 108 : 106, 25);
         }
         if (beacon) {
             /* A/B are live TX-frequency matches, never the source of the timer. */
@@ -217,7 +218,7 @@ static void olafi_draw_main(void)
             bool b = gEeprom.VfoInfo[1].pTX->Frequency == beacon;
             int end = sprintf(text, "APRS %s", a ? (b ? "AB " : "A ") : (b ? "B " : ""));
             olafi_format_mhz(text + end, beacon);
-            GUI_DisplaySmallest(text, 40, 25, false, true);
+            GUI_DrawTiny(text, 40, 25);
         }
     }
     ST7565_BlitFullScreen();

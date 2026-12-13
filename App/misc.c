@@ -414,45 +414,20 @@ unsigned long StrToUL(const char * str)
 // Internal Helper Functions
 // 
 
-// Find cache entry for given channel
-// Returns index if found, -1 if not found
-
-static int MR_FindInCache(uint16_t channel_id)
+// Pick the same first free slot, then the oldest entry (first on ties).
+// A hit always wins, even when it follows a free slot.
+static MR_ChannelCache_t *MR_CacheSlot(uint16_t id)
 {
-    for (int i = 0; i < MR_CHANNELS_CACHE_SIZE; i++) {
-        if (gMR_ChannelAttributes_Cache[i].channel_id == channel_id) {
-            return i;
-        }
+    MR_ChannelCache_t *slot = gMR_ChannelAttributes_Cache;
+    for (unsigned i = 0; i < MR_CHANNELS_CACHE_SIZE; ++i) {
+        MR_ChannelCache_t *entry = &gMR_ChannelAttributes_Cache[i];
+        if (entry->channel_id == id)
+            return entry;
+        if (slot->channel_id != UINT16_MAX &&
+            (entry->channel_id == UINT16_MAX || entry->access_time < slot->access_time))
+            slot = entry;
     }
-    return -1;
-}
-
-// Find oldest entry in cache (for eviction - LRU)
-static int MR_FindOldestCacheEntry(void)
-{
-    int oldest_index = 0;
-    uint32_t oldest_time = gMR_ChannelAttributes_Cache[0].access_time;
-    
-    for (int i = 1; i < MR_CHANNELS_CACHE_SIZE; i++) {
-        if (gMR_ChannelAttributes_Cache[i].access_time < oldest_time) {
-            oldest_time = gMR_ChannelAttributes_Cache[i].access_time;
-            oldest_index = i;
-        }
-    }
-    
-    return oldest_index;
-}
-
-// Find empty cache slot
-// Returns index if found, -1 if cache is full
-static int MR_FindEmptyCacheSlot(void)
-{
-    for (int i = 0; i < MR_CHANNELS_CACHE_SIZE; i++) {
-        if (gMR_ChannelAttributes_Cache[i].channel_id == 0xFFFF) {
-            return i;
-        }
-    }
-    return -1;  // Cache is full, need to evict
+    return slot;
 }
 
 // Get current time (for LRU eviction)
@@ -498,102 +473,39 @@ void MR_SaveChannelAttributesToFlash(uint16_t channel_id, const ChannelAttribute
     PY25Q16_WriteBuffer(flash_addr, attributes, sizeof(ChannelAttributes_t), false);
 }
 
-// Get channel attributes (from cache or Flash)
-// This is the main function used by the rest of the code
-ChannelAttributes_t* MR_GetChannelAttributes(uint16_t channel_id)
+ChannelAttributes_t *MR_GetChannelAttributes(uint16_t channel_id)
 {
-    // Input validation
-    if (channel_id >= (MR_CHANNELS_MAX + 7)) {
+    if (channel_id >= MR_CHANNELS_MAX + 7)
         return NULL;
+    MR_ChannelCache_t *slot = MR_CacheSlot(channel_id);
+#ifdef ENABLE_FEAT_F4HWN_DEBUG
+    if (slot->channel_id == channel_id) ++cache_hits;
+    else ++cache_misses;
+#endif
+    if (slot->channel_id != channel_id) {
+        MR_LoadChannelAttributesFromFlash(channel_id, &slot->attributes);
+        slot->channel_id = channel_id;
     }
-    
-    // Check cache first (FAST PATH)
-    int cache_index = MR_FindInCache(channel_id);
-    
-    if (cache_index >= 0) {
-        // CACHE HIT
-        #ifdef ENABLE_FEAT_F4HWN_DEBUG
-            cache_hits++;
-        #endif
-        
-        // Update access time for LRU
-        gMR_ChannelAttributes_Cache[cache_index].access_time = GetCurrentTime();
-        
-        return &gMR_ChannelAttributes_Cache[cache_index].attributes;
-    }
-    
-    // CACHE MISS - Load from Flash
-    #ifdef ENABLE_FEAT_F4HWN_DEBUG
-        cache_misses++;
-    #endif
-    
-    // Find slot for new entry
-    int slot = MR_FindEmptyCacheSlot();
-    
-    if (slot < 0) {
-        // Cache is full, evict oldest entry
-        slot = MR_FindOldestCacheEntry();
-    }
-    
-    // Load from Flash into cache slot
-    MR_LoadChannelAttributesFromFlash(channel_id, &gMR_ChannelAttributes_Cache[slot].attributes);
-    
-    // Store channel_id in cache
-    gMR_ChannelAttributes_Cache[slot].channel_id = channel_id;
-    
-    // Set access time
-    gMR_ChannelAttributes_Cache[slot].access_time = GetCurrentTime();
-    
-    return &gMR_ChannelAttributes_Cache[slot].attributes;
+    slot->access_time = GetCurrentTime();
+    return &slot->attributes;
 }
 
-// Set channel attributes (updates both cache and Flash)
-void MR_SetChannelAttributes(uint16_t channel_id, const ChannelAttributes_t* attributes)
+void MR_SetChannelAttributes(uint16_t channel_id, const ChannelAttributes_t *attributes)
 {
-    // Input validation
-    if (channel_id >= (MR_CHANNELS_MAX + 7) || !attributes) {
+    if (channel_id >= MR_CHANNELS_MAX + 7 || !attributes)
         return;
-    }
-    
-    // CRITICAL FIX: WRITE-PROTECT - Prevent Flash wear
-    // Before writing, check if data already exists and is identical
-    ChannelAttributes_t flash_version;
-    MR_LoadChannelAttributesFromFlash(channel_id, &flash_version);
-    
-    // Compare current Flash data with new data
-    if (memcmp(&flash_version, attributes, sizeof(ChannelAttributes_t)) == 0) {
-        // But still update cache for consistency
-        int cache_index = MR_FindInCache(channel_id);
-        if (cache_index >= 0) {
-            gMR_ChannelAttributes_Cache[cache_index].attributes = *attributes;
-            gMR_ChannelAttributes_Cache[cache_index].access_time = GetCurrentTime();
-        }
-        return;  // Early exit - no Flash write needed
-    }
-    
-    // Data has changed - write to Flash
-    MR_SaveChannelAttributesToFlash(channel_id, attributes);
-    
-    // Update cache if entry exists
-    int cache_index = MR_FindInCache(channel_id);
-    
-    if (cache_index >= 0) {
-        // Entry in cache, update it
-        gMR_ChannelAttributes_Cache[cache_index].attributes = *attributes;
-        gMR_ChannelAttributes_Cache[cache_index].access_time = GetCurrentTime();
-    } else {
-        // Not in cache, add it
-        int slot = MR_FindEmptyCacheSlot();
-        
-        if (slot < 0) {
-            // Cache full, evict oldest
-            slot = MR_FindOldestCacheEntry();
-        }
-        
-        gMR_ChannelAttributes_Cache[slot].channel_id = channel_id;
-        gMR_ChannelAttributes_Cache[slot].attributes = *attributes;
-        gMR_ChannelAttributes_Cache[slot].access_time = GetCurrentTime();
-    }
+
+    // Callers may edit a cache entry in place. Compare against NOR, not RAM.
+    ChannelAttributes_t stored;
+    MR_LoadChannelAttributesFromFlash(channel_id, &stored);
+    MR_ChannelCache_t *slot = MR_CacheSlot(channel_id);
+    if (stored.__val != attributes->__val)
+        MR_SaveChannelAttributesToFlash(channel_id, attributes);
+    else if (slot->channel_id != channel_id)
+        return;
+    slot->attributes = *attributes;
+    slot->channel_id = channel_id;
+    slot->access_time = GetCurrentTime();
 }
 
 // Invalidate entire cache (call after loading Flash backup)
@@ -608,18 +520,30 @@ void MR_InvalidateChannelAttributesCache(void)
 // Initialize cache (call from settings.c boot sequence)
 void MR_InitChannelAttributesCache(void)
 {
-    // Clear cache
     MR_InvalidateChannelAttributesCache();
-    
-    // Pre-load commonly used channels (VFO A, VFO B, channel 0)
-    // This speeds up first access
-    uint16_t channels_to_preload[] = {0, 1, 2};
-    
-    for (int i = 0; i < ARRAY_SIZE(channels_to_preload); i++) {
-        if (channels_to_preload[i] < (MR_CHANNELS_MAX + 7)) {
-            MR_GetChannelAttributes(channels_to_preload[i]);
+
+    // Normalize attributes before filling the cache. Read contiguous records,
+    // but write only changed words. Stop before the scan-list names at 0x880e.
+    ChannelAttributes_t block[16];
+    const unsigned count = MR_CHANNELS_MAX + 7;
+    for (unsigned base = 0; base < count; base += ARRAY_SIZE(block)) {
+        unsigned n = count - base;
+        if (n > ARRAY_SIZE(block)) n = ARRAY_SIZE(block);
+        PY25Q16_ReadBuffer(FLASH_CHANNEL_ATTR_BASE + base * sizeof(*block), block, n * sizeof(*block));
+        for (unsigned j = 0; j < n; ++j) {
+            ChannelAttributes_t *attr = &block[j];
+            if (attr->__val == UINT16_MAX) {
+                attr->__val = 0;
+                attr->band = 7;
+            } else if (attr->exclude) {
+                attr->exclude = 0;
+            } else {
+                continue;
+            }
+            MR_SaveChannelAttributesToFlash(base + j, attr);
         }
     }
+    // Populate on demand from the selected VFOs, which need not be channels 0..2.
 }
 
 // 

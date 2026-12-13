@@ -227,6 +227,11 @@ void SETTINGS_InitEEPROM(void)
     #else
         gEeprom.DUAL_WATCH        = (Data[4] < 3) ? Data[4] : DUAL_WATCH_CHAN_A;
     #endif
+#ifdef ENABLE_OLAFI
+    // Also refresh the stored mode after a settings upload without a reset.
+    gDW = gEeprom.DUAL_WATCH;
+    gCB = gEeprom.CROSS_BAND_RX_TX;
+#endif
     gEeprom.BACKLIGHT_TIME        = (Data[5] < 62) ? Data[5] : 12;
     #ifdef ENABLE_FEAT_F4HWN_NARROWER
         gEeprom.TAIL_TONE_ELIMINATION = Data[6] & 0x01;
@@ -245,37 +250,19 @@ void SETTINGS_InitEEPROM(void)
         gEeprom.VFO_OPEN              = (Data[7] < 2) ? Data[7] : true;
     #endif
 
-    // 0E80..0E87
-    /*    
-    PY25Q16_ReadBuffer(0x00A010, Data, 8);
-    gEeprom.ScreenChannel[0]   = IS_VALID_CHANNEL(Data[0]) ? Data[0] : (FREQ_CHANNEL_FIRST + BAND6_400MHz);
-    gEeprom.ScreenChannel[1]   = IS_VALID_CHANNEL(Data[3]) ? Data[3] : (FREQ_CHANNEL_FIRST + BAND6_400MHz);
-    gEeprom.MrChannel[0]       = IS_MR_CHANNEL(Data[1])    ? Data[1] : MR_CHANNEL_FIRST;
-    gEeprom.MrChannel[1]       = IS_MR_CHANNEL(Data[4])    ? Data[4] : MR_CHANNEL_FIRST;
-    gEeprom.FreqChannel[0]     = IS_FREQ_CHANNEL(Data[2])  ? Data[2] : (FREQ_CHANNEL_FIRST + BAND6_400MHz);
-    gEeprom.FreqChannel[1]     = IS_FREQ_CHANNEL(Data[5])  ? Data[5] : (FREQ_CHANNEL_FIRST + BAND6_400MHz);
+    // 0x00A010: two (screen, memory, frequency) triples followed by NOAA A/B.
+    uint16_t channels[8];
+    PY25Q16_ReadBuffer(0x00A010, channels, sizeof(channels));
+    for (unsigned v = 0; v < 2; ++v) {
+        const uint16_t *ch = &channels[3 * v];
+        const uint16_t fallback = FREQ_CHANNEL_FIRST + BAND6_400MHz;
+        gEeprom.ScreenChannel[v] = IS_VALID_CHANNEL(ch[0]) ? ch[0] : fallback;
+        gEeprom.MrChannel[v] = IS_MR_CHANNEL(ch[1]) ? ch[1] : MR_CHANNEL_FIRST;
+        gEeprom.FreqChannel[v] = IS_FREQ_CHANNEL(ch[2]) ? ch[2] : fallback;
 #ifdef ENABLE_NOAA
-    gEeprom.NoaaChannel[0] = IS_NOAA_CHANNEL(Data[6])  ? Data[6] : NOAA_CHANNEL_FIRST;
-    gEeprom.NoaaChannel[1] = IS_NOAA_CHANNEL(Data[7])  ? Data[7] : NOAA_CHANNEL_FIRST;
+        gEeprom.NoaaChannel[v] = IS_NOAA_CHANNEL(channels[6 + v]) ? channels[6 + v] : NOAA_CHANNEL_FIRST;
 #endif
-    */
-
-// 0x00A010 .. 0x00A01F
-uint16_t Data16[8];
-
-PY25Q16_ReadBuffer(0x00A010, Data16, sizeof(Data16));
-
-gEeprom.ScreenChannel[0] = IS_VALID_CHANNEL(Data16[0]) ? Data16[0] : (FREQ_CHANNEL_FIRST + BAND6_400MHz);
-gEeprom.MrChannel[0]     = IS_MR_CHANNEL(Data16[1]) ? Data16[1] : MR_CHANNEL_FIRST;
-gEeprom.FreqChannel[0]   = IS_FREQ_CHANNEL(Data16[2]) ? Data16[2] : (FREQ_CHANNEL_FIRST + BAND6_400MHz);
-gEeprom.ScreenChannel[1] = IS_VALID_CHANNEL(Data16[3]) ? Data16[3] : (FREQ_CHANNEL_FIRST + BAND6_400MHz);
-gEeprom.MrChannel[1]     = IS_MR_CHANNEL(Data16[4]) ? Data16[4] : MR_CHANNEL_FIRST;
-gEeprom.FreqChannel[1]   = IS_FREQ_CHANNEL(Data16[5]) ? Data16[5] : (FREQ_CHANNEL_FIRST + BAND6_400MHz);
-
-#ifdef ENABLE_NOAA
-    gEeprom.NoaaChannel[0]   = IS_NOAA_CHANNEL(Data16[6]) ? Data16[6] : NOAA_CHANNEL_FIRST;
-    gEeprom.NoaaChannel[1]   = IS_NOAA_CHANNEL(Data16[7]) ? Data16[7] : NOAA_CHANNEL_FIRST;
-#endif
+    }
 
 #ifdef ENABLE_FMRADIO
     {   // 0E88..0E8F
@@ -481,47 +468,10 @@ gEeprom.FreqChannel[1]   = IS_FREQ_CHANNEL(Data16[5]) ? Data16[5] : (FREQ_CHANNE
         gEeprom.ScreenChannel[1] = gEeprom.MrChannel[1];
     }
 
-    // 0D60..0E27
-    /*
-    PY25Q16_ReadBuffer(0x008000, gMR_ChannelAttributes, sizeof(gMR_ChannelAttributes));
-    uint16_t count = ARRAY_SIZE(gMR_ChannelAttributes);
-
-    for (uint16_t i = 0; i < count; i++) {
-        ChannelAttributes_t *att = MR_GetChannelAttributes(i);
-
-        if (att->__val == 0xFFFF) {
-            att->__val = 0;
-            att->band = 0x7;
-        }
-        else
-        {
-            att->exclude = 0;
-        }
-    }
-    */
-
     // Init list name
     PY25Q16_ReadBuffer(0x00880E, gListName, sizeof(gListName));
 
-    // Init attr cache
     MR_InitChannelAttributesCache();
-
-    // Load and check channel
-    for (uint16_t i = 0; i < MR_CHANNELS_MAX + 7; i++) {
-        ChannelAttributes_t *att = MR_GetChannelAttributes(i);
-        
-        if (att != NULL) {
-            if (att->__val == 0xFFFF) {
-                att->__val = 0;
-                att->band = 0x7;
-                MR_SetChannelAttributes(i, att);  // ⭐ IMPORTANT: Sauvegarder!
-            }
-            else {
-                att->exclude = 0;
-                MR_SetChannelAttributes(i, att);  // ⭐ IMPORTANT: Sauvegarder!
-            }
-        }
-    }
 
 #ifdef ENABLE_K10
     K10_CPS_ImportStock();
@@ -1116,6 +1066,23 @@ void SETTINGS_SaveVfoIndicesFlush(void)
     }
 }
 
+static void save_scan_settings(uint8_t State[8])
+{
+    State[0] = (gEeprom.SCAN_LIST_DEFAULT & 0x7F)
+        | ((gEeprom.SCAN_LIST_ENABLED & 0x01) << 7);
+
+    State[1] = (uint8_t)(gEeprom.SCANLIST_PRIORITY_CH[0] & 0xFF);
+    State[2] = (uint8_t)(gEeprom.SCANLIST_PRIORITY_CH[0] >> 8);
+
+    State[3] = (uint8_t)(gEeprom.SCANLIST_PRIORITY_CH[1] & 0xFF);
+    State[4] = (uint8_t)(gEeprom.SCANLIST_PRIORITY_CH[1] >> 8);
+
+    State[5] = (uint8_t)(gEeprom.CHAN_1_CALL & 0xFF);
+    State[6] = (uint8_t)(gEeprom.CHAN_1_CALL >> 8);
+
+    PY25Q16_WriteBuffer(0x00A130, State, 8, false);
+}
+
 void SETTINGS_SaveSettings(void)
 {
     uint8_t *State;
@@ -1178,11 +1145,17 @@ void SETTINGS_SaveSettings(void)
     State[4] = gEeprom.DUAL_WATCH;
 
     #ifdef ENABLE_FEAT_F4HWN
+#if defined(ENABLE_OLAFI) && !defined(ENABLE_FEAT_F4HWN_FULL_WATCH)
+        // A/B may have changed since the user selected this mode.
+        State[2] = gCB ? gEeprom.TX_VFO + 1 : CROSS_BAND_OFF;
+        State[4] = gDW ? gEeprom.TX_VFO + 1 : DUAL_WATCH_OFF;
+#else
         if(!gSaveRxMode)
         {
             State[2] = gCB;
             State[4] = gDW;
         }
+#endif
         if(gBackLight)
         {
             State[5] = gBacklightTimeOriginal;
@@ -1285,22 +1258,7 @@ void SETTINGS_SaveSettings(void)
 
     memset(SecBuf, 0xff, 0x08);
 
-    // 0x0F18
-    State = SecBuf;
-
-    State[0] = (gEeprom.SCAN_LIST_DEFAULT & 0x7F)
-        | ((gEeprom.SCAN_LIST_ENABLED & 0x01) << 7);
-
-    State[1] = (uint8_t)(gEeprom.SCANLIST_PRIORITY_CH[0] & 0xFF);
-    State[2] = (uint8_t)(gEeprom.SCANLIST_PRIORITY_CH[0] >> 8);
-
-    State[3] = (uint8_t)(gEeprom.SCANLIST_PRIORITY_CH[1] & 0xFF);
-    State[4] = (uint8_t)(gEeprom.SCANLIST_PRIORITY_CH[1] >> 8);
-
-    State[5] = (uint8_t)(gEeprom.CHAN_1_CALL & 0xFF);
-    State[6] = (uint8_t)(gEeprom.CHAN_1_CALL >> 8);
-
-    PY25Q16_WriteBuffer(0x00A130, SecBuf, 0x08, false);
+    save_scan_settings(SecBuf);
 
     // ---------------------
     // 0f40 - 0f48
@@ -1536,19 +1494,7 @@ void SETTINGS_UpdateChannel(uint16_t channel, const VFO_Info_t *pVFO, bool keep)
 
         PY25Q16_ReadBuffer(0x00A130, State, sizeof(State));
 
-        State[0] = (gEeprom.SCAN_LIST_DEFAULT & 0x7F)
-            | ((gEeprom.SCAN_LIST_ENABLED & 0x01) << 7);
-
-        State[1] = (uint8_t)(gEeprom.SCANLIST_PRIORITY_CH[0] & 0xFF);
-        State[2] = (uint8_t)(gEeprom.SCANLIST_PRIORITY_CH[0] >> 8);
-
-        State[3] = (uint8_t)(gEeprom.SCANLIST_PRIORITY_CH[1] & 0xFF);
-        State[4] = (uint8_t)(gEeprom.SCANLIST_PRIORITY_CH[1] >> 8);
-
-        State[5] = (uint8_t)(gEeprom.CHAN_1_CALL & 0xFF);
-        State[6] = (uint8_t)(gEeprom.CHAN_1_CALL >> 8);
-
-        PY25Q16_WriteBuffer(0x00A130, State, sizeof(State), false);
+        save_scan_settings(State);
     }
 #endif
 

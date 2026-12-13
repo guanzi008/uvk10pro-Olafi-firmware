@@ -44,6 +44,7 @@ void ACTION_SwitchDemodul(void);
 
 #ifdef ENABLE_FEAT_F4HWN
     void ACTION_RxMode(void);
+    void ACTION_CommitRxMode(void);
 #ifdef ENABLE_FEAT_F4HWN_FULL_WATCH
     uint8_t ACTION_GetRxMode(void);
     void ACTION_SetRxMode(uint8_t mode);

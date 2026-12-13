@@ -280,7 +280,7 @@ static __attribute__((noinline)) const char *edit_interval(void)
         UI_PrintStringSmallNormal(line, 1, 0, 2);
         sprintf(line, "TX %u.%05u", gTxVfo->pTX->Frequency / 100000u,
                 gTxVfo->pTX->Frequency % 100000u);
-        GUI_DisplaySmallest(line, 59, 18, false, true);
+        GUI_DrawTiny(line, 59, 18);
         UI_PrintStringSmallNormal(LCD_STR("0=OFF  5-3600 s", "0关闭 5-3600秒"), 0, 127, 4);
         UI_PrintStringSmallNormal(LCD_STR("MENU:OK  *:DEL", "MENU保存 *删除"), 0, 127, 6);
         ST7565_BlitFullScreen();
@@ -352,7 +352,7 @@ static const char *edit_position(void)
         UI_PrintStringSmallNormal(lat, 2, 0, 2);
         UI_PrintStringSmallNormal(lon, 2, 0, 4);
         gFrameBuffer[cursor < 6 ? 3 : 5][2 + column*pitch] |= 1;
-        GUI_DisplaySmallest("*GPS #N/S,E/W", 68, 20, false, true);
+        GUI_DrawTiny("*GPS #N/S,E/W", 68, 20);
         UI_PrintStringSmallNormal(hint, 0, 127, 6);
         ST7565_BlitFullScreen();
         KEY_Code_t key = editor_key(&previous);
@@ -404,7 +404,7 @@ static void show(const struct profile *p, const struct aprs_packet *pkt, unsigne
     sprintf(line, "%s %s", p->saved ? "SAVED" : "GPS", p->call);
     UI_PrintStringSmallBold(line, 0, 0, 0);
     sprintf(line, "5:%us", p->seconds);
-    GUI_DisplaySmallest(line, 89, 1, false, true);
+    GUI_DrawTiny(line, 89, 1);
     UI_PrintStringSmallNormal(status, 0, 127, 1);
     UI_PrintStringSmallBold(pkt->sender, 0, 127, 2);
     for (unsigned i = 0; i < 2; i++) {

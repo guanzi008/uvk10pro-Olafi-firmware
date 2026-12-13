@@ -122,103 +122,44 @@ static inline uint16_t scale_freq(const uint16_t freq)
     return (((uint32_t)freq * 1353245u) + (1u << 16)) >> 17;   // with rounding
 }
 
+// Halfword-aligned values avoid unaligned reads on Cortex-M0+.
+typedef struct {
+    uint16_t reg, value;
+} RegisterInit;
+
+static void write_sequence(const RegisterInit *seq, unsigned count)
+{
+    for (unsigned i = 0; i < count; ++i)
+        BK4819_WriteRegister(seq[i].reg, seq[i].value);
+}
+
 void BK4819_Init(void)
 {
     CS_Release();
     SCL_Set();
     SDA_Set();
 
-    BK4819_WriteRegister(BK4819_REG_00, 0x8000);
-    BK4819_WriteRegister(BK4819_REG_00, 0x0000);
-
-    BK4819_WriteRegister(BK4819_REG_37, 0x9D1F);
-    BK4819_WriteRegister(BK4819_REG_36, 0x0022);
-
-    // BK4819_InitAGC(false);
-    // BK4819_SetAGC(true);
-    BK4819_WriteRegister(BK4819_REG_10, 0x0318);
-    BK4819_WriteRegister(BK4819_REG_11, 0x033A);
-    BK4819_WriteRegister(BK4819_REG_12, 0x03DB);
-    BK4819_WriteRegister(BK4819_REG_13, 0x03DF);
-    BK4819_WriteRegister(BK4819_REG_14, 0x0210);
-    BK4819_WriteRegister(BK4819_REG_49, 0x2AB2);
-    BK4819_WriteRegister(BK4819_REG_7B, 0x73DC);
-
-    // BK4819_WriteRegister(BK4819_REG_19, 0b0001000001000001);   // <15> MIC AGC  1 = disable  0 = enable
-
+    static const RegisterInit reset[] = {
+        {0x00, 0x8000}, {0x00, 0x0000}, {0x37, 0x9D1F}, {0x36, 0x0022},
+    };
+    write_sequence(reset, ARRAY_SIZE(reset));
+    BK4819_InitAGC(false);
     BK4819_WriteRegister(BK4819_REG_7D, 0xE920);
-
-    // REG_48 .. RX AF level
-    //
-    // <15:12> 11  ???  0 to 15
-    //
-    // <11:10> 0 AF Rx Gain-1
-    //         0 =   0dB
-    //         1 =  -6dB
-    //         2 = -12dB
-    //         3 = -18dB
-    //
-    // <9:4>   60 AF Rx Gain-2  -26dB ~ 5.5dB   0.5dB/step
-    //         63 = max
-    //          0 = mute
-    //
-    // <3:0>   15 AF DAC Gain (after Gain-1 and Gain-2) approx 2dB/step
-    //         15 = max
-    //          0 = min
-    //
-    BK4819_WriteRegister(BK4819_REG_48, //  0xB3A8);     // 1011 00 111010 1000
-        // (11u << 12) |     // ??? 0..15
-        // ( 0u << 10) |     // AF Rx Gain-1
-        // (58u <<  4) |     // AF Rx Gain-2
-        // ( 8u <<  0));     // AF DAC Gain (after Gain-1 and Gain-2)
-        0x33A8);
-
+    BK4819_WriteRegister(BK4819_REG_48, 0x33A8);  // RX AF level
     BK4819_WriteRegister(0x40, 0x3516);
 
-#if 1
     const uint8_t dtmf_coeffs[] = {111, 107, 103, 98, 80, 71, 58, 44, 65, 55, 37, 23, 228, 203, 181, 159};
     for (unsigned int i = 0; i < ARRAY_SIZE(dtmf_coeffs); i++)
         BK4819_WriteRegister(BK4819_REG_09, (i << 12) | dtmf_coeffs[i]);
-#else
-    // original code
-    BK4819_WriteRegister(BK4819_REG_09, 0x006F);  // 6F
-    BK4819_WriteRegister(BK4819_REG_09, 0x106B);  // 6B
-    BK4819_WriteRegister(BK4819_REG_09, 0x2067);  // 67
-    BK4819_WriteRegister(BK4819_REG_09, 0x3062);  // 62
-    BK4819_WriteRegister(BK4819_REG_09, 0x4050);  // 50
-    BK4819_WriteRegister(BK4819_REG_09, 0x5047);  // 47
-    BK4819_WriteRegister(BK4819_REG_09, 0x603A);  // 3A
-    BK4819_WriteRegister(BK4819_REG_09, 0x702C);  // 2C
-    BK4819_WriteRegister(BK4819_REG_09, 0x8041);  // 41
-    BK4819_WriteRegister(BK4819_REG_09, 0x9037);  // 37
-    BK4819_WriteRegister(BK4819_REG_09, 0xA025);  // 25
-    BK4819_WriteRegister(BK4819_REG_09, 0xB017);  // 17
-    BK4819_WriteRegister(BK4819_REG_09, 0xC0E4);  // E4
-    BK4819_WriteRegister(BK4819_REG_09, 0xD0CB);  // CB
-    BK4819_WriteRegister(BK4819_REG_09, 0xE0B5);  // B5
-    BK4819_WriteRegister(BK4819_REG_09, 0xF09F);  // 9F
-#endif
 
-    BK4819_WriteRegister(0x1C, 0x07C0);
-    BK4819_WriteRegister(0x1D, 0xE555);
-    BK4819_WriteRegister(0x1E, 0x4C58);
-
-    BK4819_WriteRegister(BK4819_REG_1F, 0xC65A);
-    BK4819_WriteRegister(BK4819_REG_3E, 0x94C6);
-
-    BK4819_WriteRegister(0x73, 0x4691);
-    BK4819_WriteRegister(0x77, 0x88EF);
-    BK4819_WriteRegister(BK4819_REG_19, 0x1041);
-    BK4819_WriteRegister(BK4819_REG_28, 0x0B40);
-    BK4819_WriteRegister(BK4819_REG_29, 0xAA00);
-    BK4819_WriteRegister(0x2A, 0x6600);
-    BK4819_WriteRegister(0x2C, 0x1822);
-    BK4819_WriteRegister(0x2F, 0x9890);
-    BK4819_WriteRegister(0x53, 0x2028);
-    BK4819_WriteRegister(BK4819_REG_7E, 0x303E);
-    BK4819_WriteRegister(BK4819_REG_46, 0x600A);
-    BK4819_WriteRegister(0x4A, 0x5430);
-    BK4819_WriteRegister(BK4819_REG_07, 0x61CE);
+    static const RegisterInit setup[] = {
+        {0x1C, 0x07C0}, {0x1D, 0xE555}, {0x1E, 0x4C58}, {0x1F, 0xC65A},
+        {0x3E, 0x94C6}, {0x73, 0x4691}, {0x77, 0x88EF}, {0x19, 0x1041},
+        {0x28, 0x0B40}, {0x29, 0xAA00}, {0x2A, 0x6600}, {0x2C, 0x1822},
+        {0x2F, 0x9890}, {0x53, 0x2028}, {0x7E, 0x303E}, {0x46, 0x600A},
+        {0x4A, 0x5430}, {0x07, 0x61CE},
+    };
+    write_sequence(setup, ARRAY_SIZE(setup));
 
 #ifdef ENABLE_K10
     /* Stock K10 initialises REG_33 to 0x8000 (BLE/GPS power and LEDs off) */
@@ -379,38 +320,13 @@ void BK4819_SetAGC(bool enable)
 
 void BK4819_InitAGC(bool amModulation)
 {
-
-    /*
-    // Old strategy
-    BK4819_WriteRegister(BK4819_REG_13, 0x03BE);  // 0x03BE / 000000 11 101 11 110 /  -7dB
-    BK4819_WriteRegister(BK4819_REG_12, 0x037B);  // 0x037B / 000000 11 011 11 011 / -24dB
-    BK4819_WriteRegister(BK4819_REG_11, 0x027B);  // 0x027B / 000000 10 011 11 011 / -43dB
-    BK4819_WriteRegister(BK4819_REG_10, 0x007A);  // 0x007A / 000000 00 011 11 010 / -58dB
-    if(amModulation) {
-        BK4819_WriteRegister(BK4819_REG_14, 0x0000);
-        BK4819_WriteRegister(BK4819_REG_49, (0 << 14) | (50 << 7) | (32 << 0));
-    }
-    else{
-        BK4819_WriteRegister(BK4819_REG_14, 0x0019);  // 0x0019 / 000000 00 000 11 001 / -79dB
-        BK4819_WriteRegister(BK4819_REG_49, (0 << 14) | (84 << 7) | (56 << 0)); //0x2A38 / 00 1010100 0111000 / 84, 56
-    }
-
-    BK4819_WriteRegister(BK4819_REG_7B, 0x8420);
-    */
-
-    // New strategy
-    // Keep the runtime AGC profile aligned with the stock BK4829 firmware
-    // until modulation-specific AGC changes are proven on hardware.
-
+    // Power-up and runtime use the same stock BK4829 AGC profile.
     (void)amModulation;
-
-    BK4819_WriteRegister(BK4819_REG_10, 0x0318);
-    BK4819_WriteRegister(BK4819_REG_11, 0x033A);
-    BK4819_WriteRegister(BK4819_REG_12, 0x03DB);
-    BK4819_WriteRegister(BK4819_REG_13, 0x03DF);
-    BK4819_WriteRegister(BK4819_REG_14, 0x0210);
-    BK4819_WriteRegister(BK4819_REG_49, 0x2AB2);
-    BK4819_WriteRegister(BK4819_REG_7B, 0x73DC);
+    static const RegisterInit agc[] = {
+        {0x10, 0x0318}, {0x11, 0x033A}, {0x12, 0x03DB}, {0x13, 0x03DF},
+        {0x14, 0x0210}, {0x49, 0x2AB2}, {0x7B, 0x73DC},
+    };
+    write_sequence(agc, ARRAY_SIZE(agc));
 }
 
 int8_t BK4819_GetRxGain_dB(void)

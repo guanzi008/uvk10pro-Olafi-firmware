@@ -749,7 +749,9 @@ void ACTION_Vox(void)
 #ifdef ENABLE_FEAT_F4HWN
 void ACTION_Update(void)
 {
+#ifndef ENABLE_OLAFI
     gSaveRxMode          = false;
+#endif
     gFlagReconfigureVfos = true;
     gUpdateStatus        = true;
 }
@@ -782,6 +784,18 @@ void ACTION_SetRxMode(uint8_t mode)
 }
 #endif
 
+/* Only explicit user changes are persistent. Scanner and programming
+ * sessions can override the live values without changing the next boot. */
+void ACTION_CommitRxMode(void)
+{
+#ifdef ENABLE_OLAFI
+    gDW = gEeprom.DUAL_WATCH;
+    gCB = gEeprom.CROSS_BAND_RX_TX;
+    gRequestSaveSettings = true;
+#endif
+    ACTION_Update();
+}
+
 void ACTION_RxMode(void)
 {
 #ifdef ENABLE_FEAT_F4HWN_FULL_WATCH
@@ -799,7 +813,7 @@ void ACTION_RxMode(void)
     cycle = !cycle;
 #endif
 
-    ACTION_Update();
+    ACTION_CommitRxMode();
 }
 
 void ACTION_MainOnly(void)
@@ -820,7 +834,7 @@ void ACTION_MainOnly(void)
     }
 
     cycle = !cycle;
-    ACTION_Update();
+    ACTION_CommitRxMode();
 }
 
 #ifdef ENABLE_FEAT_F4HWN_AUDIO

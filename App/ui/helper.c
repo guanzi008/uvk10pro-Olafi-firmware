@@ -442,6 +442,12 @@ static void sort(int16_t *a, int16_t *b)
       }
     }
 
+    // Keep the common framebuffer case within the four Thumb argument registers.
+    __attribute__((noinline)) void GUI_DrawTiny(const char *text, uint8_t x, uint8_t y)
+    {
+        GUI_DisplaySmallest(text, x, y, false, true);
+    }
+
     void GUI_DisplaySmallestInverse(const char *pString, uint8_t x, uint8_t Line,
                                 bool statusbar, bool fill, uint8_t end)
     {
@@ -559,9 +565,9 @@ void UI_DrawMenuKeyHints(const char *act_menu, const char *act_exit)
     const uint8_t xe = (uint8_t)(124u - ae * 4u - sp - 16u);
 
     GUI_DisplaySmallestInverse("MENU", xm, 6, false, true, (uint8_t)(xm + 16u));
-    GUI_DisplaySmallest(act_menu, (uint8_t)(xm + 16u + sp), 49, false, true);
+    GUI_DrawTiny(act_menu, (uint8_t)(xm + 16u + sp), 49);
 
     GUI_DisplaySmallestInverse("EXIT", xe, 6, false, true, (uint8_t)(xe + 16u));
-    GUI_DisplaySmallest(act_exit, (uint8_t)(xe + 16u + sp), 49, false, true);
+    GUI_DrawTiny(act_exit, (uint8_t)(xe + 16u + sp), 49);
 }
 #endif

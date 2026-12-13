@@ -783,6 +783,17 @@ static void HandleFunction(void)
     HandleFunction_fn_table[gCurrentFunction]();
 }
 
+#ifdef ENABLE_K10
+static void sample_vfo_rssi(bool opening)
+{
+    const uint16_t raw = BK4819_GetRSSI();
+    if (raw <= 20) return;  // Reject an unsettled receiver.
+    const int dbm = (int)(raw / 2) - gK10RssiOffset + dBmCorrTable[gRxVfo->Band];
+    int16_t *level = &gK10VfoRssi[gEeprom.RX_VFO];
+    *level = opening || *level <= -200 ? dbm : (*level * 3 + dbm) / 4;
+}
+#endif
+
 void APP_StartListening(FUNCTION_Type_t function)
 {
 #ifdef ENABLE_FEAT_F4HWN_LOGO_SAV
@@ -867,6 +878,10 @@ void APP_StartListening(FUNCTION_Type_t function)
         RADIO_SetModulation(gRxVfo->Modulation);  // no need, set it now
 
     FUNCTION_Select(function);
+#ifdef ENABLE_OLAFI
+    // Seed the first active frame from this burst, not the idle noise floor.
+    sample_vfo_rssi(true);
+#endif
 
 #ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
     RXTX_LOG_BeginRx(gRxVfo, function);
@@ -1984,14 +1999,8 @@ void APP_TimeSlice10ms(void)
         static uint8_t div, show;
         if (++div >= 10) {                       /* 100 ms */
             div = 0;
-            if (gCurrentFunction != FUNCTION_TRANSMIT && !gRxIdleMode && gRxVfo) {
-                const uint16_t raw = BK4819_GetRSSI();
-                if (raw > 20) {
-                    const uint8_t v = (gRxVfo == &gEeprom.VfoInfo[1]) ? 1 : 0;
-                    const int16_t d = (int16_t)(BK4819_GetRSSI_dBm() + dBmCorrTable[gRxVfo->Band]);
-                    gK10VfoRssi[v] = (gK10VfoRssi[v] < -199) ? d : (int16_t)((gK10VfoRssi[v] * 3 + d) / 4);
-                }
-            }
+            if (gCurrentFunction != FUNCTION_TRANSMIT && !gRxIdleMode && gRxVfo)
+                sample_vfo_rssi(false);
             if (++show >= 5) {                   /* redraw twice a second */
                 show = 0;
                 if (gEeprom.DUAL_WATCH != DUAL_WATCH_OFF && gScreenToDisplay == DISPLAY_MAIN && !FUNCTION_IsRx())

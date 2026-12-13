@@ -102,6 +102,11 @@ uint32_t currentFreq, tempFreq;
 uint16_t rssiHistory[128];
 
 // Peak hold: tracks the highest Y per column with timed decay
+#ifdef ENABLE_OLAFI
+// Use the zeroed gap before the fixed sector-cache VMA. The linker checks
+// that this and the USB state fit without moving the overlay or stack.
+__attribute__((section(".noncacheable.peak")))
+#endif
 static uint8_t  peakHoldY[128];       // Peak Y value per display column (0=top)
 static uint8_t  peakHoldAge[64];      // Shared decay timer (1 per 2 columns)
 #define PEAK_HOLD_DELAY  15           // Sweeps before decay starts
@@ -364,6 +369,7 @@ static void PutPixelStatus(uint8_t x, uint8_t y, bool fill)
 #endif
 
 #ifndef ENABLE_FEAT_F4HWN
+#define GUI_DrawTiny(text, x, y) GUI_DisplaySmallest(text, x, y, false, true)
 static void GUI_DisplaySmallest(const char *pString, uint8_t x, uint8_t y,
                                 bool statusbar, bool fill)
 {
@@ -1713,13 +1719,13 @@ static void DrawF(uint32_t f)
 #endif
 
     sprintf(String, "%3s", gModulationStr[settings.modulationType]);
-    GUI_DisplaySmallest(String, 116, 1, false, true);
+    GUI_DrawTiny(String, 116, 1);
 #ifdef ENABLE_OLAFI
     sprintf(String, "%s", bwOptions[settings.listenBw]);
 #else
     sprintf(String, "%4sk", bwOptions[settings.listenBw]);
 #endif
-    GUI_DisplaySmallest(String, 108, 7, false, true);
+    GUI_DrawTiny(String, 108, 7);
 
 #if defined(ENABLE_FEAT_F4HWN_SPECTRUM) && !defined(ENABLE_OLAFI)
     ShowChannelName(f);
@@ -1736,9 +1742,9 @@ static void DrawNums()
 #else
         sprintf(String, "%ux", GetStepsCount());
 #endif
-        GUI_DisplaySmallest(String, 0, 1, false, true);
+        GUI_DrawTiny(String, 0, 1);
         sprintf(String, "%u.%02uk", GetScanStep() / 100, GetScanStep() % 100);
-        GUI_DisplaySmallest(String, 0, 7, false, true);
+        GUI_DrawTiny(String, 0, 7);
 
     }
 
@@ -1747,12 +1753,12 @@ static void DrawNums()
         sprintf(String, "%u.%05u \x7F%u.%02uk", currentFreq / 100000,
                 currentFreq % 100000, settings.frequencyChangeStep / 100,
                 settings.frequencyChangeStep % 100);
-        GUI_DisplaySmallest(String, 36, 49, false, true);
+        GUI_DrawTiny(String, 36, 49);
     }
     else
     {
         FormatFrequency(GetFStart(), String);
-        GUI_DisplaySmallest(String, 0, 49, false, true);
+        GUI_DrawTiny(String, 0, 49);
 
 #ifdef ENABLE_SCAN_RANGES
         if (gScanRangeStart)
@@ -1768,10 +1774,10 @@ static void DrawNums()
             sprintf(String, "\x7F%u.%02uk", settings.frequencyChangeStep / 100,
                     settings.frequencyChangeStep % 100);
         }
-        GUI_DisplaySmallest(String, 48, 49, false, true);
+        GUI_DrawTiny(String, 48, 49);
 
         FormatFrequency(GetFEnd(), String);
-        GUI_DisplaySmallest(String, 93, 49, false, true);
+        GUI_DrawTiny(String, 93, 49);
     }
 }
 
@@ -2119,7 +2125,7 @@ static void RenderStill(void)
     uint8_t s = DBm2S(dbm);
     bool fill = true;
     sprintf(String, "S%u", s);
-    GUI_DisplaySmallest(String, S_X, S_LINE, false, true);
+    GUI_DrawTiny(String, S_X, S_LINE);
     sprintf(String, "%4d/%4ddBm", dbm, Rssi2DBm(settings.rssiTriggerLevel));
     GUI_DisplaySmallest(String, DBM_X, S_LINE, false, fill);
     if (!monitorMode) {
@@ -2177,9 +2183,9 @@ static void RenderStill(void)
     int dbm = Rssi2DBm(rssiSmoothed);
     uint8_t s = DBm2S(dbm);
     sprintf(String, "S: %u", s);
-    GUI_DisplaySmallest(String, 4, 25, false, true);
+    GUI_DrawTiny(String, 4, 25);
     sprintf(String, "%d dBm", dbm);
-    GUI_DisplaySmallest(String, 28, 25, false, true);
+    GUI_DrawTiny(String, 28, 25);
 
     if (!monitorMode)
     {

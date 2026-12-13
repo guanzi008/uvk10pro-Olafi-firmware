@@ -93,6 +93,9 @@ void _putchar(__attribute__((unused)) char c)
 }
 
 #ifdef ENABLE_OLAFI
+// Newlib invokes this legacy hook before walking .init_array.
+__attribute__((weak)) void _init(void) {}
+
 static __attribute__((noinline)) void olafi_idle(void)
 {
     if ((gCurrentFunction == FUNCTION_FOREGROUND || gCurrentFunction == FUNCTION_POWER_SAVE)
@@ -161,7 +164,7 @@ void Main(void)
     RXTX_LOG_Init();
 #endif
 
-    #ifdef ENABLE_FEAT_F4HWN
+    #if defined(ENABLE_FEAT_F4HWN) && !defined(ENABLE_OLAFI)
         gDW = gEeprom.DUAL_WATCH;
         gCB = gEeprom.CROSS_BAND_RX_TX;
     #endif

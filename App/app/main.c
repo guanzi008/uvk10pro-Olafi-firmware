@@ -1090,7 +1090,6 @@ static void MAIN_Key_UP_DOWN(bool bKeyPressed, bool bKeyHeld, int8_t Direction)
 }
 
 #ifdef ENABLE_K10
-void ACTION_Update(void);
 /* ---- UV-K10 Pro stock key layout (user manual "Key Operation Instructions") ----
  * On the main screen the digits are function keys (short / long press); '#'
  * short opens frequency / channel entry, '#' long locks the keypad. While an
@@ -1146,7 +1145,7 @@ static void k10_digit(KEY_Code_t Key, bool longPress)
             gRequestDisplayScreen = DISPLAY_MAIN;
         } else {                                   /* dual watch on/off */
             gEeprom.DUAL_WATCH = gEeprom.DUAL_WATCH == DUAL_WATCH_OFF ? DUAL_WATCH_CHAN_A : DUAL_WATCH_OFF;
-            ACTION_Update();
+            ACTION_CommitRxMode();
         }
         gUpdateDisplay = true;
         return;
