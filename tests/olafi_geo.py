@@ -17,7 +17,7 @@ class AppRadio(OlafiDisplay):
         self.nor[addr:addr+size] = self.cpu.mem_read(buf, size)
 
 
-def setup(build, apps):
+def setup(build, apps, audio=None):
     r = AppRadio(build)
     cpu = r.cpu
     cpu.mem_map(0xe000e000, 0x1000)
@@ -43,7 +43,7 @@ def setup(build, apps):
                  "app_serial_flush"):
         if name in r.sym:
             stub(name)
-    stub("app_af_capture_sample", lambda: 2048)
+    stub("app_af_capture_sample", lambda: audio.popleft() if audio else 2048)
     stub("SCHEDULER_Cycles", itertools.count(0, 5010).__next__)
     stub("KEYBOARD_Poll", lambda: 19)
     stub(next(s for s in r.sym if s.startswith("GPIO_IsPttPressed")))
@@ -182,6 +182,106 @@ def check(build, fix):
             assert cpu.mem_read(frame+4,len(expected[i]))==expected[i]
 
 
+def afsk(frame, corrupt=False):
+    """Generate Bell 202 audio, including NRZI, stuffing and X.25 FCS."""
+    import math
+    crc=0xffff
+    for byte in frame:
+        crc^=byte
+        for _ in range(8):
+            crc=(crc>>1)^(0x8408 if crc&1 else 0)
+    flag=[0,1,1,1,1,1,1,0]
+    bits=flag*20
+    ones=0
+    for byte in frame+struct.pack("<H",crc^0xffff^int(corrupt)):
+        for i in range(8):
+            bit=(byte>>i)&1
+            bits.append(bit)
+            ones=ones+1 if bit else 0
+            if ones==5:
+                bits.append(0)
+                ones=0
+    phase=acc=0
+    hz=1200
+    for bit in bits+flag*5:
+        if not bit:
+            hz=3400-hz
+        acc+=8000
+        while acc>=1200:
+            phase+=math.tau*hz/8000
+            yield 2048+int(1350*math.sin(phase))
+            acc-=1200
+
+
+def tracking(build):
+    """Feed audio at the ADC boundary while GeoNav is on screen."""
+    from collections import deque
+    audio=deque()
+    r,cpu,word,stub,dest=setup(build,("aprsrx","geonav"),audio)
+    now=100
+    stub("app_ticks_ms",lambda:now)
+    stub("app_rssi_dbm",lambda:0xffffffa0)
+    r.nor[0xa180:0xa1a4]=b"\x03\x00TEST01\x003114.00N\x0012130.00E\0"+bytes(8)
+    def addr(call,ssid=0,last=False):
+        return bytes(c<<1 for c in call.ljust(6))+bytes([96+ssid*2+last])
+    def frame(call=b"TEST01",ssid=9,info=b"!3115.10N/12130.50E>New",dest=b"APRS"):
+        return addr(dest)+addr(call,ssid,True)+b"\x03\xf0"+info
+    first=frame(info=b"!3113.82N/12128.42E>Old")+b"\x00\x00"
+    frames=[frame(b"OTHER"),frame(ssid=1),frame(info=b"!3161.00N/12130.00E>Bad"),
+            frame(info=b">text"),frame(),frame(info=b"=3117.00N/12132.00E>BadCRC"),
+            frame(dest=b"311TP0",info=bytes([96,49,58,78,29,30,31,62,47])),frame(b"NEW")]
+    with Path("App/apps/aprsrx/aprsrx.elf").open("rb") as stream:
+        state=ELFFile(stream).get_section_by_name(".symtab").get_symbol_by_name("g")[0]["st_value"]
+    started=returned=step=0
+    screens=[]
+    handoffs=[]
+    def handoff(cpu,addr,size,data):
+        handoffs.append(bytes(cpu.mem_read(cpu.reg_read(REGS[1]),32)))
+    a=r.sym["app_handoff"]&~1
+    cpu.hook_add(UC_HOOK_CODE,handoff,begin=a,end=a)
+    def key():
+        nonlocal started,returned,step,now
+        if r.byte("gAppLastSlot")==0:
+            if not started:
+                history=word(state+28)
+                cpu.mem_write(word(history),struct.pack("<Hh",len(first),-93)+first)
+                cpu.mem_write(state+3,b"\1\0")
+                cpu.mem_write(state+16,b"\1\0")
+                started=1
+                return 19
+            if not screens: return 10
+            returned+=1
+            if returned==1:
+                assert cpu.mem_read(state+3,2)==b"\5\1"
+                assert cpu.mem_read(state+16,2)==b"\x08\0"
+                hist=word(state+28)
+                for j,idx in enumerate([7,6,4,3,2]):
+                    assert cpu.mem_read(word(hist+4*j)+4,len(frames[idx]))==frames[idx]
+                return 19
+            return 13
+        now+=50
+        if audio: return 19
+        screens.append(r.frame())
+        if step==len(frames): return 13
+        audio.extend(afsk(frames[step],step==5))
+        audio.extend([2048]*600)
+        step+=1
+        return 19
+    stub("key",key)
+    cpu.reg_write(REGS[0],0)
+    cpu.reg_write(UC_ARM_REG_SP,0x20004000-768)
+    cpu.reg_write(UC_ARM_REG_LR,RETURN|1)
+    cpu.emu_start(r.sym["APP_LaunchOverlay"]|1,RETURN,count=50000000)
+    assert cpu.reg_read(UC_ARM_REG_PC)==RETURN and returned==2,(step,returned,hex(cpu.reg_read(UC_ARM_REG_PC)))
+    assert len(screens)==9 and all(x==screens[0] for x in screens[1:5])
+    assert screens[4]!=screens[5]==screens[6]!=screens[7]==screens[8]
+    assert len(handoffs)==2 and all(m.startswith(b"TEST01-9\0") for m in handoffs)
+    assert struct.unpack_from("<ii",handoffs[1],12)==(31*360000+1400*60,121*360000+3050*60)
+    png(build/"screens"/"geo-live.png",screens[7])
+    assert not r.writes
+    print("Live ADC: SSID, invalid position, text, FCS, plain and Mic-E movement, history wrap and EXIT passed")
+
+
 def shared_position(build):
     import zlib
     r,cpu,word,stub,dest=setup(build,("aprstx","aprsedit"))
@@ -251,6 +351,7 @@ def shared_position(build):
 
 
 if __name__ == "__main__":
+    tracking(Path(sys.argv[1]))
     shared_position(Path(sys.argv[1]))
     for fix in ("fix","no-fix","saved"):
         check(Path(sys.argv[1]), fix)

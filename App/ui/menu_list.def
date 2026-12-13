@@ -126,8 +126,10 @@
     MENU_ITEM(LCD_LABEL(L_SETCTR, "SetCtr", "对比度"),      MENU_SET_CTR       )
     MENU_ITEM(LCD_LABEL(L_SETINV, "SetInv", "反色"),      MENU_SET_INV       )
     MENU_ITEM(LCD_LABEL(L_SETLCK, "SetLck", "锁范围"),      MENU_SET_LCK       )
+#ifndef ENABLE_OLAFI
     MENU_ITEM(LCD_LABEL(L_SETMET, "SetMet", "信号表"),      MENU_SET_MET       )
     MENU_ITEM(LCD_LABEL(L_SETGUI, "SetGUI", "界面"),      MENU_SET_GUI       )
+#endif
 #ifdef ENABLE_FEAT_F4HWN_AUDIO
     MENU_ITEM(LCD_LABEL(L_SETRXA, "SetRxA", "接收音"),      MENU_SET_AUD       )
     MENU_ITEM(LCD_LABEL(L_SETRXG, "SetRxG", "接收益"),      MENU_SET_RXG       ) // RX AF noise gate
@@ -198,4 +200,7 @@
 #endif
     MENU_ITEM(LCD_LABEL(L_RESET, "Reset", "复位"),       MENU_RESET         ) // might be better to move this to the hidden menu items ?
 
+#ifndef MENU_SKIP_END
     MENU_ITEM("",                              0xff               ) // end of list - DO NOT delete or move this this
+
+#endif

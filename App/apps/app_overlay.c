@@ -22,6 +22,7 @@
 #include "apps/app_menu.h"
 #ifdef ENABLE_OLAFI
 #include "app/k10_aprs.h"
+#include "app/k10_aprs_modem.h"
 static void *rx_session;
 #endif
 #ifdef ENABLE_K10
@@ -140,7 +141,7 @@ _Static_assert(APP_SLOT_COUNT <= APP_SLOT_CEILING &&
 enum {
     APP_AVAILABLE_CAPS = APP_CAP_CFG_PROXY
 #ifdef ENABLE_OLAFI
-                       | APP_CAP_OLAFI_APRS | APP_CAP_RX_SESSION
+                       | APP_CAP_OLAFI_APRS | APP_CAP_RX_SESSION | APP_CAP_APRS_MODEM
 #endif
 #ifdef ENABLE_K10_ZH
                        | APP_CAP_K10_ZH | APP_CAP_UI_LANGUAGE | APP_CAP_SYSINFO_COLLECT
@@ -1721,6 +1722,7 @@ static const app_api_t app_api = {
     .aprs_read = K10_APRS_ReadPosition,
     .aprs_stage = K10_APRS_StagePosition,
     .rx_session = &rx_session,
+    .aprs_sample = aprs_receive_sample,
     .sms_history = &gOlafiMailbox,
     .orbit_read = app_orbit_read,
     .orbit_op = orbit_operation,

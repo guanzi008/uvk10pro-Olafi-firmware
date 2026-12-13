@@ -167,6 +167,15 @@ a.table("T_DIR", ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE",
         stride=4)
 a.u16("COS_Q1000", [round(1000.0 * math.cos(math.radians(deg)))
                       for deg in range(91)])
+# One quadrant, mirrored at runtime. Tip, arrow wings and signed unit vector
+# scaled by 64, with the LCD pixel aspect already taken into account.
+def arrow(deg):
+    c = DIAL_R
+    x, y = polar(0, 0, 64, deg)
+    return (*polar(c, c, c-1, deg), *polar(c, c, c-7, deg-9),
+            *polar(c, c, c-7, deg+9), x & 255, y & 255)
+
+a.u8("ARROWS", [v for deg in range(91) for v in arrow(deg)])
 a.raw("DIAL", dial())
 a.const("DIAL_R", DIAL_R)
 a.const("DIAL_RING", DIAL_RING)

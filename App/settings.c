@@ -568,17 +568,6 @@ gEeprom.FreqChannel[1]   = IS_FREQ_CHANNEL(Data16[5]) ? Data16[5] : (FREQ_CHANNE
         gSetting_set_tot = (((Data[6] & 0xF0) >> 4) < 4) ? ((Data[6] & 0xF0) >> 4) : 0;
         gSetting_set_eot = (((Data[6] & 0x0F)) < 4) ? ((Data[6] & 0x0F)) : 0;
 
-        /*
-        int tmp = ((Data[5] & 0xF0) >> 4);
-
-        gSetting_set_inv = (((tmp >> 0) & 0x01) < 2) ? ((tmp >> 0) & 0x01): 0;
-        gSetting_set_met = (((tmp >> 2) & 0x01) < 2) ? ((tmp >> 2) & 0x01): 0;
-        gSetting_set_gui = (((tmp >> 3) & 0x01) < 2) ? ((tmp >> 3) & 0x01): 0;
-        gSetting_set_ctr = (((Data[5] & 0x0F)) > 00 && ((Data[5] & 0x0F)) < 16) ? ((Data[5] & 0x0F)) : 10;
-
-        gSetting_set_tmr = ((Data[4] & 1) < 2) ? (Data[4] & 1): 0;
-        */
-
         const uint8_t display_settings = Data[5];
 #ifdef ENABLE_K10
         /* Bit 5 belongs to GNSS on this board; the erased/first-boot
@@ -613,8 +602,10 @@ gEeprom.FreqChannel[1]   = IS_FREQ_CHANNEL(Data16[5]) ? Data16[5] : (FREQ_CHANNE
 #else
         gSetting_set_lck = (Data[2] < SET_LCK_LEN) ? Data[2] : SET_LCK_KEYS;
 #endif
+#ifndef ENABLE_OLAFI
         gSetting_set_met = (tmp >> 2) & 0x01;
         gSetting_set_gui = (tmp >> 3) & 0x01;
+#endif
 #ifdef ENABLE_K10
         /* K10: GPS on when this bit is 0. The upstream first-boot reset writes
          * back an erased 0xFF with only bit 4 cleared (0xEF), so a 1 must mean
@@ -1355,35 +1346,18 @@ void SETTINGS_SaveSettings(void)
     // TODO: TBD
     PY25Q16_ReadBuffer(0x00A158, State, 8);
 
-    //memset(State, 0xFF, sizeof(State));
-
-    /*
-    tmp = 0;
-
-    if(gSetting_set_tmr == 1)
-        tmp = tmp | (1 << 0);
-
-    State[4] = tmp;
-
-    tmp = 0;
-
-    if(gSetting_set_inv == 1)
-        tmp = tmp | (1 << 0);
-    if (gSetting_set_met == 1)
-        tmp = tmp | (1 << 2);
-    if (gSetting_set_gui == 1)
-        tmp = tmp | (1 << 3);
-    */
-
 #ifdef ENABLE_FEAT_F4HWN_SLEEP 
     State[4] = (gSetting_set_off << 1) | (gSetting_set_tmr & 0x01);
 #else
     State[4] = gSetting_set_tmr ? (1 << 0) : 0;
 #endif
 
-    tmp =   (gSetting_set_inv << 0) |
-            (gSetting_set_met << 2) |
-            (gSetting_set_gui << 3);
+#ifdef ENABLE_OLAFI
+    /* Keep the old display bits intact for downgrade, without loading them. */
+    tmp = gSetting_set_inv | ((State[5] >> 4) & 0x0c);
+#else
+    tmp = gSetting_set_inv | (gSetting_set_met << 2) | (gSetting_set_gui << 3);
+#endif
 #ifdef ENABLE_K10
     tmp |= gSetting_k10_gps ? 0 : (1 << 1);   /* bit 1 unused upstream; 0 = GPS on */
 #endif

@@ -739,11 +739,11 @@ static void DrawLevelBar(uint8_t xpos, uint8_t line, uint8_t level, uint8_t bars
 
     for(uint8_t i = 0; i < level; i++) {
 #ifdef ENABLE_FEAT_F4HWN
-        if (gSetting_set_met
 #ifdef ENABLE_OLAFI
-            || bars == 13u   /* Mooi receive meter: S1-S9, then four hollow bars */
+        if (bars == 13u)  /* fixed RX meter; mic keeps its compact style */
+#else
+        if (gSetting_set_met)
 #endif
-        )
         {
             const char hollowBar[] = {
                 0b01111111,

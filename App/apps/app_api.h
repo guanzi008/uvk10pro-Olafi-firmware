@@ -38,6 +38,8 @@
 #include <stddef.h>   /* offsetof */
 #include <stdint.h>
 #include <stdbool.h>
+struct aprs_demodulator;
+struct aprs_packet;
 
 /* API levels within ABI major 1, one per published release (what a release
  * ships is frozen; services added before the next release join its level):
@@ -565,6 +567,8 @@ typedef struct app_api {
     unsigned (*aprs_read)(char pos[19], bool live);
     bool (*aprs_stage)(const char pos[19]);
     void *const *rx_session; /* zeroed once per overlay chain, APP_CAP_RX_SESSION */
+    /* APP_CAP_APRS_MODEM: 8 kHz signed input, returns validated AX.25 length. */
+    unsigned (*aprs_sample)(struct aprs_demodulator *, int16_t, struct aprs_packet *);
 
 #endif
 } app_api_t;
@@ -576,6 +580,7 @@ typedef struct app_api {
 #define APP_API_SIZE_OLAFI_TUNER 468u
 #define APP_API_SIZE_OLAFI_IME 480u
 #define APP_API_SIZE_OLAFI_APRS 492u
+#define APP_API_SIZE_OLAFI_MODEM 496u
 #define APP_RX_SESSION_BYTES 800u
 
 /* Serial ports and serial_ctl state bits (API level 3). */
@@ -602,7 +607,7 @@ _Static_assert(offsetof(app_api_t, handoff) == 356u &&
 #if defined(ENABLE_K10) || defined(APP_K10)
                offsetof(app_api_t, ui_english) == APP_API_SIZE_K10 && offsetof(app_api_t, fm_shortcut) == 436u &&
                offsetof(app_api_t, utc_seconds) == 440u &&
-               offsetof(app_api_t, sms_history) == APP_API_SIZE_OLAFI && offsetof(app_api_t, orbit_read) == APP_API_SIZE_OLAFI_SMS && offsetof(app_api_t, si_control) == APP_API_SIZE_OLAFI_ORBIT && offsetof(app_api_t, sat_radio) == APP_API_SIZE_OLAFI_SI && offsetof(app_api_t, ime_key) == APP_API_SIZE_OLAFI_TUNER && offsetof(app_api_t, aprs_read) == APP_API_SIZE_OLAFI_IME && sizeof(app_api_t) == APP_API_SIZE_OLAFI_APRS,
+               offsetof(app_api_t, sms_history) == APP_API_SIZE_OLAFI && offsetof(app_api_t, orbit_read) == APP_API_SIZE_OLAFI_SMS && offsetof(app_api_t, si_control) == APP_API_SIZE_OLAFI_ORBIT && offsetof(app_api_t, sat_radio) == APP_API_SIZE_OLAFI_SI && offsetof(app_api_t, ime_key) == APP_API_SIZE_OLAFI_TUNER && offsetof(app_api_t, aprs_read) == APP_API_SIZE_OLAFI_IME && offsetof(app_api_t, aprs_sample) == APP_API_SIZE_OLAFI_APRS && sizeof(app_api_t) == APP_API_SIZE_OLAFI_MODEM,
 #else
                sizeof(app_api_t) == 408u,
 #endif

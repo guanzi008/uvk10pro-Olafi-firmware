@@ -2,7 +2,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define APRS_FRAME_MAX 256
+#define APRS_FRAME_MAX 330
 struct aprs_packet {
     char sender[10], text[81];
 };

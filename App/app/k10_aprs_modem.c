@@ -92,10 +92,12 @@ unsigned aprs_receive_sample(struct aprs_demodulator *rx, int16_t sample, struct
 {
     /* 对板载 ADC 的实际 8 kHz 输入做双频正交相关。相关窗约一个比特；
      * 两音交界给采样时钟纠相，在每个比特中心判决，再进行 NRZI 解码。 */
-    static const int8_t weights[4][7] = {{32, 19, -10, -30, -26, 0, 26},
-                                         {0, 26, 30, 10, -19, -32, -19},
-                                         {32, -5, -30, 15, 26, -23, -19},
-                                         {0, 32, -10, -29, 19, 23, -26}};
+    /* Adjacent coefficients for the same sample keep the inner loop linear. */
+    static const int8_t weights[7][4] = {
+        {32,   0,  32,   0}, { 19,  26,  -5,  32}, {-10,  30, -30, -10},
+        {-30, 10,  15, -29}, {-26, -19,  26,  19}, {  0, -32, -23,  23},
+        {26, -19, -19, -26}
+    };
     rx->history[rx->sample] = sample / 32;
     if (++rx->sample == 7)
         rx->sample = 0;
@@ -103,7 +105,7 @@ unsigned aprs_receive_sample(struct aprs_demodulator *rx, int16_t sample, struct
     unsigned index = rx->sample;
     for (unsigned i = 0; i < 7; ++i) {
         for (unsigned j = 0; j < 4; ++j)
-            sum[j] += rx->history[index] * weights[j][i];
+            sum[j] += rx->history[index] * weights[i][j];
         if (++index == 7)
             index = 0;
     }
@@ -117,7 +119,7 @@ unsigned aprs_receive_sample(struct aprs_demodulator *rx, int16_t sample, struct
     }
     unsigned phase = rx->phase + 6u;
     bool center = rx->phase < 20 && phase >= 20;
-    rx->phase = phase % 40u;
+    rx->phase = phase >= 40u ? phase - 40u : phase;
     if (!center)
         return false;
     bool one = tone == rx->previous;

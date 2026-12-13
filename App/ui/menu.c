@@ -345,11 +345,13 @@ const char gSubMenu_SCRAMBLER[][7] FW_ASSET =
         LCD_LABEL(L_KEYS_NACTIONS_NPTT, "KEYS\nACTIONS\nPTT", "按键\n功能\nPTT")
     };
 
+#ifndef ENABLE_OLAFI
     const char gSubMenu_SET_MET[][8] FW_ASSET =
     {
         LCD_LABEL(L_TINY, "TINY", "精简"),
         LCD_LABEL(L_CLASSIC, "CLASSIC", "常规")
     };
+#endif
 
     #ifdef ENABLE_FEAT_F4HWN_SCAN_FASTER
         const char gSubMenu_SET_SCN[][7] FW_ASSET =
@@ -488,12 +490,38 @@ int UI_MENU_GetCurrentMenuId() {
     return MenuListId[ARRAY_SIZE(MenuListId)-1];
 }
 
+/* Derive indices from the same conditional list that defines MenuListId.
+ * A missing item has no index, distinct from the first menu entry (0). */
+#ifdef ENABLE_OLAFI
+#define MENU_SKIP_END
+enum {
+#define MENU_ITEM(name, id) MENU_INDEX_##id,
+#include "menu_list.def"
+#undef MENU_ITEM
+};
+#endif
+
+static uint8_t menu_find_idx(uint8_t id)
+{
+#ifdef ENABLE_OLAFI
+    switch (id) {
+#define MENU_ITEM(name, key) case key: return MENU_INDEX_##key;
+#include "menu_list.def"
+#undef MENU_ITEM
+#undef MENU_SKIP_END
+    }
+#else
+    for (uint8_t i = 0; MenuListId[i] != 0xFF; i++)
+        if (MenuListId[i] == id)
+            return i;
+#endif
+    return 0xFF;
+}
+
 uint8_t UI_MENU_GetMenuIdx(uint8_t id)
 {
-    for(uint8_t i = 0; i < ARRAY_SIZE(MenuListId); i++)
-        if(MenuListId[i] == id)
-            return i;
-    return 0;
+    const uint8_t idx = menu_find_idx(id);
+    return idx == 0xFF ? 0 : idx;
 }
 
 // Position dans la vue courante (gMenuIndices) du menu_id, ou gMenuCursor si absent.
@@ -594,7 +622,10 @@ static const uint8_t CatDisplay[] = {
 #else
     MENU_ABR_MIN, MENU_ABR_MAX,
 #endif
-    MENU_ABR_ON_TX_RX, MENU_SET_CTR, MENU_SET_INV, MENU_SET_MET, MENU_SET_GUI,
+    MENU_ABR_ON_TX_RX, MENU_SET_CTR, MENU_SET_INV,
+#ifndef ENABLE_OLAFI
+    MENU_SET_MET, MENU_SET_GUI,
+#endif
     MENU_VOL,
 #ifdef ENABLE_FEAT_F4HWN_SET_FNT
     MENU_SET_FNT,
@@ -646,15 +677,6 @@ static const cat_list_t CategoryLists[CAT_COUNT] = {
 };
 
 uint8_t gMenuCategory = CAT_ALL;
-
-// Index de 'id' dans MenuList, ou 0xFF si absent (item non compile).
-static uint8_t menu_find_idx(uint8_t id)
-{
-    for (uint8_t i = 0; MenuListId[i] != 0xFF; i++)
-        if (MenuListId[i] == id)
-            return i;
-    return 0xFF;
-}
 
 uint8_t gMenuLevel     = MENU_LEVEL_CAT;
 uint8_t gCatOrder[CAT_COUNT];
@@ -805,10 +827,14 @@ void UI_MENU_BuildView(void)
 #endif
 
 #ifdef ENABLE_OLAFI
+    /* Mark indices already placed in the preferred order once. */
+    uint8_t placed[(ARRAY_SIZE(MenuListId) + 7u) / 8u] = {0};
     for (unsigned k = 0; k < ARRAY_SIZE(olafi_menu); ++k) {
-        const uint8_t index = UI_MENU_GetMenuIdx(olafi_menu[k]);
-        if (MenuListId[index] == olafi_menu[k])
+        const uint8_t index = menu_find_idx(olafi_menu[k]);
+        if (index != 0xFF) {
             gMenuIndices[gMenuListCount++] = index;
+            placed[index >> 3] |= 1u << (index & 7);
+        }
     }
 #endif
 
@@ -818,10 +844,7 @@ void UI_MENU_BuildView(void)
             break;
 
 #ifdef ENABLE_OLAFI
-        bool present = false;
-        for (uint8_t k = 0; k < gMenuListCount; ++k)
-            present |= gMenuIndices[k] == i;
-        if (present)
+        if (placed[i >> 3] & (1u << (i & 7)))
             continue;
 #endif
         gMenuIndices[gMenuListCount++] = i;
@@ -2012,10 +2035,12 @@ void UI_DisplayMenu(void)
             MENU_SET_CHOICES(gSubMenu_SET_LCK);
             goto copy_menu_choice;
 
+#ifndef ENABLE_OLAFI
         case MENU_SET_MET:
         case MENU_SET_GUI:
             MENU_SET_CHOICES(gSubMenu_SET_MET);
             goto copy_menu_choice;
+#endif
 
         #ifdef ENABLE_FEAT_F4HWN_SET_FNT
             case MENU_SET_FNT:

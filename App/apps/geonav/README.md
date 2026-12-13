@@ -23,7 +23,10 @@ altitude.
 3. Press `MENU` in the receiver application to open GeoNav.
 4. Press `EXIT` in GeoNav to return to that receiver application.
 
-Only one overlay runs at a time, so GeoNav displays the handed-off snapshot;
-the receiver resumes when GeoNav returns to it. GeoNav hands the source message
-back on `EXIT`, so a sonde application shows its last frame again. APRS RX keeps
-its history in the launch session and resumes at the selected frame.
+When entered from APRS RX, the RX indicator means GeoNav is listening
+on the same frequency with the resident 8 kHz Bell 202 decoder. Valid
+UI frames share the five-entry RX history. Only uncompressed or Mic-E
+positions matching the full source callsign and SSID move the target.
+No radio packets are written to flash. EXIT returns to the latest matching
+position if retained, or the previous selection if there was no update.
+Direct launches and sonde snapshots do not start APRS capture.

@@ -60,6 +60,7 @@ def check(build, catalogue):
     screen.call("RADIO_SelectVfos")
     screen.call("MAIN_ProcessKeys",key,0,0)
     assert screen.byte("gMenuLevel")==0
+    retired = set(layout(build, ["MENU_SET_MET", "MENU_SET_GUI"]))
     groups=list(cpu.mem_read(screen.sym["gCatOrder"],screen.byte("gMenuListCount")))
     assert groups[0]==tools and groups[-1]==all_items and service not in groups
     visible=set()
@@ -71,7 +72,7 @@ def check(build, catalogue):
         for pos in range(screen.byte("gMenuListCount")):
             screen.set_byte("gMenuCursor",pos)
             items.add(screen.call("UI_MENU_GetCurrentMenuId"))
-        assert items
+        assert items and items.isdisjoint(retired)
         if category==all_items:
             assert items==visible,(items-visible,visible-items)
             print(f"Menu: {len(groups)} groups including All, {len(items)} settings/launchers")

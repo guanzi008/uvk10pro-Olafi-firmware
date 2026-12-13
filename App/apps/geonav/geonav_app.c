@@ -5,7 +5,8 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "../app_api.h"
-#include "../aprs_profile.h"
+#include "../aprs_history.h"
+#include "../../app/k10_aprs_modem.h"
 #include "../geonav_handoff.h"
 #include "geonav_assets.h"
 
@@ -75,30 +76,33 @@ static uint16_t bearing(int32_t east, int32_t north)
     return (uint16_t)(angle >= 360u ? 0u : angle);
 }
 
+/* Read both the saved point and the on-air DDMM.hhN/DDDMM.hhE form.
+ * The separator is NUL in the saved profile and a symbol table on air. */
+static bool point(const char *q, int32_t *lat, int32_t *lon)
+{
+    for (unsigned h=0; h<2; h++, q+=9) {
+        unsigned deg=0, v=0;
+        for (unsigned k=0; k<7+h; k++) {
+            if (k==2+h) { deg=v; v=0; }
+            if (k==4+h && q[k]=='.') continue;
+            unsigned digit=(unsigned)(q[k]-'0');
+            if (digit>9 || k==4+h) return false;
+            v=v*10+digit;
+        }
+        int32_t cas=(deg*6000+v)*60;
+        if (v>=6000 || cas>(LAT_MAX_CAS<<h)) return false;
+        if (q[7+h]==('S'+4*h)) cas=-cas;
+        else if (q[7+h]!=('N'-9*h)) return false;
+        *(h ? lon : lat)=cas;
+    }
+    return true;
+}
+
 static unsigned home_position(int32_t *lat, int32_t *lon)
 {
-    uint8_t profile[APRS_PROFILE_COMMENT];
-    unsigned source = aprs_read_point(A, profile, true);
-    if (!source) return 0;
-    const uint8_t *d = profile + APRS_PROFILE_POS;
-    if (profile[APRS_PROFILE_HEMI] > 3u)
-        return false;
-    for (uint8_t i = 0u; i < APRS_POS_DIGITS; i++)
-        if (d[i] > 9u) return false;
-
-    const uint32_t lat_deg = d[0] * 10u + d[1];
-    const uint32_t lat_min100 = d[2] * 1000u + d[3] * 100u + d[4] * 10u + d[5];
-    const uint32_t lon_deg = d[6] * 100u + d[7] * 10u + d[8];
-    const uint32_t lon_min100 = d[9] * 1000u + d[10] * 100u + d[11] * 10u + d[12];
-    if (lat_deg > 90u || lat_min100 >= 6000u || lon_deg > 180u || lon_min100 >= 6000u ||
-        (lat_deg == 90u && lat_min100) || (lon_deg == 180u && lon_min100))
-        return false;
-
-    *lat = (int32_t)(lat_deg * 360000u + lat_min100 * 60u);
-    *lon = (int32_t)(lon_deg * 360000u + lon_min100 * 60u);
-    if (profile[APRS_PROFILE_HEMI] & 1u) *lat = -*lat;
-    if (profile[APRS_PROFILE_HEMI] & 2u) *lon = -*lon;
-    return source;
+    char raw[19];
+    unsigned source=A->aprs_read(raw,true);
+    return source && point(raw,lat,lon) ? source : 0;
 }
 
 static uint8_t slen(const char *s)
@@ -161,6 +165,7 @@ static void status(const char *ui, const char *label, unsigned source)
     A->print_inverse(UI(T_TITLE), 2u, 0u, true, true,
                      (uint8_t)(2u + T_TITLE_CHARS * 4u));
     A->print_tiny(label, (uint8_t)(STATUS_RIGHT - slen(label) * 4u), 1u, true, true);
+    if (*A->rx_session) A->print_tiny("RX", 29u, 1u, true, true);
     if (source) A->print_tiny(source == 2 ? "GPS" : "MEM", 80u, 1u, true, true);
     A->draw_battery();
 }
@@ -202,49 +207,20 @@ static void segment(int16_t x0, int16_t y0, int16_t x1, int16_t y1)
     }
 }
 
-/* Filled triangle {x0, y0, x1, y1, x2, y2}: every pixel on the inner side of
- * the three edges, edges included. */
-static void triangle(const int16_t *p)
+/* The static compass geometry is generated alongside the dial bitmap. */
+static void arrow(int8_t p[8], unsigned heading)
 {
-    int16_t x_lo = p[0], x_hi = p[0], y_lo = p[1], y_hi = p[1];
-    for (uint8_t i = 2u; i < 6u; i += 2u) {
-        if (p[i] < x_lo) x_lo = p[i];
-        if (p[i] > x_hi) x_hi = p[i];
-        if (p[i + 1u] < y_lo) y_lo = p[i + 1u];
-        if (p[i + 1u] > y_hi) y_hi = p[i + 1u];
-    }
-    for (int16_t y = y_lo; y <= y_hi; y++)
-        for (int16_t x = x_lo; x <= x_hi; x++) {
-            bool neg = false, pos = false;
-            for (uint8_t i = 0u; i < 6u; i += 2u) {
-                const uint8_t j = i == 4u ? 0u : (uint8_t)(i + 2u);
-                const int32_t e = (int32_t)(p[j] - p[i]) * (y - p[i + 1u]) -
-                                  (int32_t)(p[j + 1u] - p[i + 1u]) * (x - p[i]);
-                if (e < 0) neg = true;
-                else if (e > 0) pos = true;
-            }
-            if (!(neg && pos)) plot(x, y, true);
+    unsigned angle=heading>180 ? 360-heading : heading;
+    A->asset_read(ARROWS + (angle>90 ? 180-angle : angle)*8u, p, 8);
+    for (unsigned axis=0; axis<2; axis++) {
+        if (axis ? angle>90 : heading>180) {
+            for (unsigned i=axis; i<6; i+=2) p[i]=2*CX-p[i];
+            p[6+axis]=-p[6+axis];
         }
-}
-
-/* Dial point at horizontal radius r on azimuth deg (-359..719), north up. */
-static void polar(int16_t r, int16_t deg, int16_t *x, int16_t *y)
-{
-    if (deg < 0) deg += 360;
-    else if (deg >= 360) deg -= 360;
-    const uint16_t quadrant = (uint16_t)deg / 90u, a = (uint16_t)deg % 90u;
-    int32_t s = cosine(90u - a), c = cosine(a);
-    for (uint16_t q = quadrant; q; q--) {   /* +90 degrees: (s, c) -> (c, -s) */
-        const int32_t t = s;
-        s = c;
-        c = -t;
     }
-    /* Pixels are taller than wide: vertical radii shrink by Y_NUM / Y_DEN. */
-    const int32_t den = 1000 * (int32_t)DIAL_Y_DEN;
-    s *= r;
-    c *= r * (int32_t)DIAL_Y_NUM;
-    *x = (int16_t)(CX + (s + (s < 0 ? -500 : 500)) / 1000);
-    *y = (int16_t)(CX - (c + (c < 0 ? -den / 2 : den / 2)) / den);
+    segment(CX, CX, p[0], p[1]);
+    for (unsigned i=2; i<=4; i+=2)
+        segment(p[0], p[1], p[i], p[i+1]);
 }
 
 static void row(const char *label, const char *value, uint8_t right, uint8_t y)
@@ -263,7 +239,7 @@ static void draw_navigation(const char *ui, const geonav_handoff_t *target,
 {
     char line[24], table[T_DIR_STRIDE];
     char *out;
-    int16_t p[6];
+    int8_t p[8];
     uint16_t heading;
     const uint32_t distance_m = navigation(home_lat, home_lon,
                                            target->lat_cas, target->lon_cas, &heading);
@@ -273,19 +249,16 @@ static void draw_navigation(const char *ui, const geonav_handoff_t *target,
      * an arrow tip on the graduation. */
     for (uint8_t page = 0u; page < DIAL_PAGES; page++)
         A->asset_read((uint16_t)(DIAL + page * DIAL_W), A->fb[page], DIAL_W);
-    polar(CX - 6, (int16_t)heading, &p[0], &p[1]);
-    segment(CX, CX, p[0], p[1]);
-    polar(CX - 1, (int16_t)heading, &p[0], &p[1]);
-    polar(CX - 7, (int16_t)((int16_t)heading - 9), &p[2], &p[3]);
-    polar(CX - 7, (int16_t)((int16_t)heading + 9), &p[4], &p[5]);
-    triangle(p);
+    arrow(p, heading);
 
     /* 1-2-5 range ring: twice the ring covers at least 1.25 x the distance,
      * so the target never reaches the arrow tip. */
     uint32_t ring_m = 100u;
     for (uint8_t k = 0u; ring_m * 8u < distance_m * 5u; k = k == 2u ? 0u : (uint8_t)(k + 1u))
         ring_m = k == 1u ? ring_m * 5u / 2u : ring_m * 2u;
-    polar((int16_t)(distance_m * DIAL_RING / ring_m), (int16_t)heading, &p[0], &p[1]);
+    const int radius = (int)(distance_m * DIAL_RING / ring_m);
+    p[0] = CX + ((p[6]*radius + 32) >> 6);
+    p[1] = CX + ((p[7]*radius + 32) >> 6);
     for (int16_t dy = -3; dy <= 3; dy++)
         for (int16_t dx = -3; dx <= 3; dx++) {
             const int16_t d = (int16_t)((dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy));
@@ -349,11 +322,115 @@ static void draw_navigation(const char *ui, const geonav_handoff_t *target,
     row(UI(T_SCALE), line, 128u, ROW_SCALE_Y);
 }
 
+/* No libc is linked into overlays. */
+void *memset(void *d, int c, size_t n)
+{
+    for (size_t i=0; i<n; i++) ((uint8_t *)d)[i]=c;
+    return d;
+}
+void *memcpy(void *d, const void *s, size_t n)
+{
+    for (size_t i=0; i<n; i++) ((uint8_t *)d)[i]=((const uint8_t *)s)[i];
+    return d;
+}
+
+/* Mic-E encodes latitude in the AX.25 destination and longitude in
+ * the first three information bytes. Ignore position ambiguity. */
+static bool mice(const uint8_t *f, const uint8_t *info, int32_t *lat, int32_t *lon)
+{
+    unsigned a=0;
+    for (unsigned i=0; i<6; i++) {
+        unsigned c=f[i]>>1;
+        c-=c>='P' ? 'P' : c>='A' ? 'A' : '0';
+        if (c>9) return false;
+        a=a*10+c;
+    }
+    unsigned d=info[1]-28u, m=info[2]-28u, h=info[3]-28u;
+    if (d>99 || m>99 || h>99 || a%10000>=6000 || a>900000) return false;
+    if (f[4]>='P'*2) d+=100;
+    if (d>=180) d-=d<190 ? 80 : 190;
+    if (m>=60) m-=60;
+    *lat=(a/10000*6000+a%10000)*(f[3]>='P'*2 ? 60 : -60);
+    *lon=(d*6000+m*100+h)*(f[5]>='P'*2 ? -60 : 60);
+    return true;
+}
+
+static bool update_target(geonav_handoff_t *msg, const struct aprs_packet *pkt,
+                          const uint8_t *f, unsigned n)
+{
+    /* Full callsign including SSID. */
+    for (unsigned i=0; i<sizeof(pkt->sender); i++) {
+        if (pkt->sender[i]!=msg->label[i]) return false;
+        if (!pkt->sender[i]) break;
+    }
+    /* Address list and UI/PID are already validated by aprs_unpack. */
+    unsigned i=13;
+    while (!(f[i]&1)) i+=7;
+    i+=3;
+    const uint8_t *q=f+i;
+    int32_t la,lo,alt=0;
+    uint8_t flags=GEONAV_HAS_POS;
+    if (*q=='!' || *q=='=' || *q=='/' || *q=='@') {
+        unsigned off=(*q=='/' || *q=='@') ? 8 : 1;
+        if (i+off+19+2>n || !point((const char *)q+off,&la,&lo)) return false;
+    } else if (i+9+2>n || !(*q=='\'' || *q=='`' || *q==28 || *q==29) ||
+               !mice(f,q,&la,&lo)) return false;
+    else {
+        unsigned j=i+9;
+        if (j<n-2 && (f[j]=='\'' || f[j]=='\x60' || f[j]=='>' || f[j]==']')) j++;
+        if (j+4<=n-2 && f[j+3]=='}') {
+            for (unsigned k=0; k<3; k++) {
+                unsigned digit=f[j+k]-33u;
+                if (digit>=91) { alt=0; break; }
+                alt=alt*91+digit;
+                if (k==2) { alt-=10000; flags|=GEONAV_HAS_ALT; }
+            }
+        }
+    }
+    if (!(la|lo)) return false;
+    msg->lat_cas=la;
+    msg->lon_cas=lo;
+    msg->alt_m=alt;
+    msg->flags=flags;
+    return true;
+}
+
+/* While the dial owns the overlay, use the resident Bell 202 modem.
+ * Yield between frames for keys/GPS. Never block EXIT on a noisy signal. */
+struct listener {
+    struct aprs_demodulator demod;
+    int32_t dc;
+};
+
+static bool listen(struct listener *rx, struct aprs_session *s, geonav_handoff_t *msg)
+{
+    struct aprs_packet pkt;
+    uint32_t next=A->cycles_48mhz();
+    for (unsigned i=1; ; i++) {
+        while ((int32_t)(A->cycles_48mhz()-next)<0) {}
+        next+=48000000u/8000;
+        int sample=A->af_capture_sample();
+        rx->dc+=sample-(rx->dc>>8);
+        unsigned n=A->aprs_sample(&rx->demod,sample-(rx->dc>>8),&pkt);
+        if (n) {
+            const uint8_t *f=rx->demod.frame;
+            s->count=aprs_push(s->history,s->arena,s->count,f,n,A);
+            s->nOk++;
+            int32_t lat=msg->lat_cas, lon=msg->lon_cas, alt=msg->alt_m;
+            uint8_t flags=msg->flags;
+            bool matched=update_target(msg,&pkt,f,n);
+            if (matched || ++s->cur>=s->count) { s->cur=0; s->top=0; }
+            return matched && (lat!=msg->lat_cas || lon!=msg->lon_cas ||
+                               alt!=msg->alt_m || flags!=msg->flags);
+        }
+        if (i>=400 && (!rx->demod.active || !rx->demod.length || i>=20000)) return false;
+    }
+}
+
 __attribute__((section(".text.entry"), used))
 void app_main(const app_api_t *api)
 {
-    /* The source app's whole message (the whole mailbox), handed back
-     * unchanged on EXIT. */
+    /* Sonde handoffs remain snapshots. APRS sessions follow the selected source. */
     geonav_handoff_t msg;
     char from[APP_NAME_LEN + 1];
     char label[sizeof(msg.label) + 1u];
@@ -383,22 +460,33 @@ void app_main(const app_api_t *api)
         draw_navigation(ui, &msg, home_lat, home_lon);
     A->blit_status(); A->blit_full();
 
+    struct aprs_session *s=have_target ? *api->rx_session : NULL;
+    struct listener rx={.dc=2048*256};
+    if (s) {
+        api->af_capture_open();
+        api->set_af(APP_AF_FM);
+    }
     uint8_t previous = APP_KEY_INVALID;
     uint32_t battery_at = A->ticks_ms();
     uint32_t check_at = battery_at;
     for (;;) {
+        bool moved=s && listen(&rx,s,&msg);
         const uint8_t key = A->get_key();
         if (key != previous && key == APP_KEY_EXIT) {
+            if (s) {
+                A->af_capture_close();
+                A->set_af(APP_AF_MUTE);
+            }
             if (received >= 0 && from[0]) A->handoff(from, &msg, (uint8_t)received);
             return;
         }
         previous = key;
         const uint32_t now = A->ticks_ms();
-        if (have_target && now - check_at >= 1000u) {
+        if (have_target && (moved || now - check_at >= 1000u)) {
             check_at = now;
             int32_t lat = 0, lon = 0;
             unsigned next = home_position(&lat, &lon);
-            if (next != source || lat != home_lat || lon != home_lon) {
+            if (moved || next != source || lat != home_lat || lon != home_lon) {
                 source = next;
                 home_lat = lat;
                 home_lon = lon;
@@ -413,6 +501,6 @@ void app_main(const app_api_t *api)
             A->battery_sample(); status(ui, label, source); A->blit_status();
         }
         A->backlight_update();
-        A->delay_ms(LOOP_MS);
+        if (!s) A->delay_ms(LOOP_MS);
     }
 }

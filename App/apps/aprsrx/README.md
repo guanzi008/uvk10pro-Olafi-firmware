@@ -68,7 +68,7 @@ Keys (UV-K5 and UV-K1):
 | * | Normal / compact view, saved, returns to the first row of the frame shown. The callsign stays large and bold on line 0. Body rows use the normal font (18 characters) or 3x5 font (32 characters), continuous 1 px scrolling |
 | 1 | Speaker on/off, saved (v0.8; off by default), gated by the squelch (v0.11); FoxHunt's speaker icon in the status bar while on |
 | 2 | Clear all stored frames and the counters |
-| MENU | Open the Mic-E or uncompressed position of the frame shown in GeoNav. Ambiguous (Mic-E shows its hidden digits as `?`), compressed and 0/0 (no GPS fix) positions are ignored. `EXIT` in GeoNav returns to APRS RX with the same history, selection and scroll offset. Mic-E altitude is forwarded when present |
+| MENU | Open the Mic-E or uncompressed position of the frame shown in GeoNav. Ambiguous (Mic-E shows its hidden digits as `?`), compressed and 0/0 (no GPS fix) positions are ignored. `EXIT` in GeoNav returns to APRS RX with the shared history, including frames received while navigating. A new position matching the selected callsign and SSID moves the target and becomes the selection. Mic-E altitude is forwarded when present |
 | EXIT | Quit |
 
 The receive path is the firmware's own (STD: 300 Hz high-pass, de-emphasis,

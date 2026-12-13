@@ -80,14 +80,7 @@
 #define FRAME_MAX   330u   /* 10 addresses + control + PID + 256 info + FCS */
 #define FRAME_MIN   18u    /* 2 addresses + control + PID + FCS              */
 #define FCS_GOOD    0xF0B8u
-#define HISTORY     5u
-#define HISTORY_BYTES 768u
-
-typedef struct {
-    uint16_t len;
-    int16_t rssi;
-    uint8_t buf[];
-} frame_t;
+#include "../aprs_history.h"
 
 /* the front end shared by the slicers */
 typedef struct {
@@ -229,27 +222,7 @@ static void accept(const sl_t *m){
     frame_t *f=g.history[0];
     if(!(g.count && g.tFrame && n==f->len && f->buf[n-1]==m->buf[n-1] && f->buf[n-2]==m->buf[n-2]
          && t-g.tFrame<DUP_MS)){
-        /* The menu and decoder share a 16 KiB MCU. Append into a bounded
-         * halfword-aligned ring instead of reserving five maximum packets.
-         * Drop overlapping frames and all older entries, never truncate a valid frame. */
-        uint8_t *pool=g.arena;
-        unsigned off=g.count ? (unsigned)((uint8_t *)f-pool)+sizeof(*f)+((f->len+1u)&~1u) : 0;
-        unsigned size=sizeof(*f)+n;
-        if(off+size>HISTORY_BYTES) off=0;
-        f=(frame_t *)(pool+off);
-        unsigned keep=0;
-        while(keep<g.count && keep<HISTORY-1u){
-            frame_t *old=g.history[keep];
-            unsigned pos=(unsigned)((uint8_t *)old-pool);
-            if(pos<off+size && off<pos+sizeof(*old)+old->len) break;
-            keep++;
-        }
-        g.count=keep+1;
-        while(keep){ g.history[keep]=g.history[keep-1u]; keep--; }
-        g.history[0]=f;
-        memcpy(f->buf,m->buf,n);
-        f->len=n;
-        f->rssi=A->rssi_dbm();              /* capture while the carrier is still up */
+        g.count=aprs_push(g.history,g.arena,g.count,m->buf,n,A);
         g.nOk++;                           /* wraps after 65535: five digits in its capsule */
         g.cur=0;                           /* show it, from its first row */
         g.top=0;
@@ -752,14 +725,7 @@ __attribute__((section(".text.entry"),used))
 void app_main(const app_api_t *api){
     /* Only the launcher survives a change of overlay. All pointers below
      * refer to its chain-local RAM, never to the unloaded app or its stack. */
-    struct session {
-        frame_t *history[HISTORY];
-        uint8_t arena[HISTORY_BYTES];
-        uint8_t count, cur;
-        uint16_t top, nOk;
-    };
-    _Static_assert(sizeof(struct session)<=APP_RX_SESSION_BYTES,"RX session overflow");
-    struct session *s=*api->rx_session;
+    struct aprs_session *s=*api->rx_session;
     geonav_handoff_t target;
     g.arena=s->arena;
     if(!s->count) s->history[0]=(frame_t *)s->arena;
