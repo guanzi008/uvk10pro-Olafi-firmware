@@ -1267,17 +1267,17 @@ void RADIO_PrepareTX(void)
 {
     VfoState_t State = VFO_STATE_NORMAL;  // default to OK to TX
 
-    if (gEeprom.DUAL_WATCH != DUAL_WATCH_OFF
-#ifdef ENABLE_OLAFI
-        && !gPttOnB
-#endif
-    )
+    if (gEeprom.DUAL_WATCH != DUAL_WATCH_OFF)
     {   // dual-RX is enabled
 
         gDualWatchCountdown_10ms = dual_watch_count_after_tx_10ms;
         gScheduleDualWatch       = false;
 
-        if (!gRxVfoIsActive)
+        if (!gRxVfoIsActive
+#ifdef ENABLE_OLAFI
+            && !gPttOnB  // B PTT resets the timer but preserves the listening VFO.
+#endif
+        )
         {   // use the current RX vfo
             gEeprom.RX_VFO = gEeprom.TX_VFO;
 #ifdef ENABLE_FEAT_F4HWN_FULL_WATCH

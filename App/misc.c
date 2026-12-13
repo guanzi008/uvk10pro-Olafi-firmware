@@ -48,24 +48,29 @@ const uint16_t    key_debounce_10ms                =    20 / 10;   // 20ms
 
 const uint8_t     scan_delay_10ms                  =   210 / 10;   // 210ms
 
-#ifdef ENABLE_FEAT_F4HWN
-    const uint16_t    dual_watch_count_after_tx_10ms   =  420;         // 4.2 sec after TX ends
-    const uint16_t    dual_watch_count_after_rx_10ms   =  1000 / 10;   // 1 sec after RX ends ?
-    const uint16_t    dual_watch_count_after_1_10ms    =  5000 / 10;   // 5 sec
-    const uint16_t    dual_watch_count_after_2_10ms    =  420;         // 4.2 sec
-    const uint16_t    dual_watch_count_noaa_10ms       =    70 / 10;   // 70ms
+enum { DUAL_WATCH_TOGGLE_TICKS = 100 / 10 };
+const uint16_t dual_watch_count_toggle_10ms = DUAL_WATCH_TOGGLE_TICKS;
+#ifdef ENABLE_OLAFI
+    // After TX, listen on the restored VFO for one normal dwell before polling its peer.
+    const uint16_t dual_watch_count_after_tx_10ms = DUAL_WATCH_TOGGLE_TICKS;
+#elif defined(ENABLE_FEAT_F4HWN)
+    const uint16_t dual_watch_count_after_tx_10ms = 4200 / 10;
 #else
-    const uint16_t    dual_watch_count_after_tx_10ms   =  3600 / 10;   // 3.6 sec after TX ends
-    const uint16_t    dual_watch_count_after_rx_10ms   =  1000 / 10;   // 1 sec after RX ends ?
-    const uint16_t    dual_watch_count_after_1_10ms    =  5000 / 10;   // 5 sec
-    const uint16_t    dual_watch_count_after_2_10ms    =  3600 / 10;   // 3.6 sec
-    const uint16_t    dual_watch_count_noaa_10ms       =    70 / 10;   // 70ms
+    const uint16_t dual_watch_count_after_tx_10ms = 3600 / 10;
 #endif
 
-#ifdef ENABLE_VOX
-    const uint16_t dual_watch_count_after_vox_10ms  =   200 / 10;   // 200ms
+// The hold after receiving a call is independent of the PTT release timer.
+#ifdef ENABLE_FEAT_F4HWN
+    const uint16_t dual_watch_count_after_2_10ms = 4200 / 10;
+#else
+    const uint16_t dual_watch_count_after_2_10ms = 3600 / 10;
 #endif
-const uint16_t    dual_watch_count_toggle_10ms     =   100 / 10;   // 100ms between VFO toggles
+const uint16_t dual_watch_count_after_rx_10ms = 1000 / 10;
+const uint16_t dual_watch_count_after_1_10ms  = 5000 / 10;
+const uint16_t dual_watch_count_noaa_10ms     =   70 / 10;
+#ifdef ENABLE_VOX
+    const uint16_t dual_watch_count_after_vox_10ms = 200 / 10;
+#endif
 
 const uint16_t    scan_pause_delay_in_1_10ms       =  5000 / 10;   // 5 seconds
 const uint16_t    scan_pause_delay_in_2_10ms       =   500 / 10;   // 500ms

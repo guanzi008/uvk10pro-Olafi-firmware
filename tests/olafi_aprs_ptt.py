@@ -251,6 +251,70 @@ def check(elf):
         ticks()
         store(addr, 0)
         regs[0x0c] = 0
+    # Run the panel PTT and 10 ms scheduler from the release ELF. A previous
+    # RX hold must not survive a transmission, including the fixed B side key.
+    cross, = layout(elf.parent, ["offsetof(__typeof__(gEeprom), CROSS_BAND_RX_TX)"])
+    def remaining():
+        return struct.unpack("<H", r.cpu.mem_read(r.sym["gDualWatchCountdown_10ms"], 2))[0]
+
+    delays = []
+    for pair in ((43850000, 43880000), (14550000, 43880000)):
+        for selected, fixed, side in ((0, False, 0), (1, False, 0), (0, True, 0),
+                                      (1, True, 0), (0, False, 1)):
+            store(ee + tx_sel, selected)
+            store(ee + dw, selected + 1)
+            store(ee + cross, selected + 1 if fixed else 0)
+            r.call("RADIO_SelectVfos")
+            for addr, freq in zip((a, b), pair):
+                r.call("RADIO_InitInfo", addr, 1000, freq)
+            r.call("RADIO_SetupRegisters", 1)
+            put("gRxVfoIsActive", 0, "<B")
+            put("gScheduleDualWatch", 0, "<B")
+            put("gDualWatchCountdown_10ms", 300, "<H")
+            ticks(side, main=not side)
+            assert r.byte("gCurrentFunction") == 1 and frequency() == pair[1 if side else selected]
+            delay = remaining()
+            for _ in range(15):
+                r.call("SysTick_Handler")
+            assert remaining() == delay and not r.byte("gScheduleDualWatch")
+            ticks()
+            assert r.byte("gCurrentFunction") == 0 and frequency() == pair[selected]
+            assert not r.byte("gPttIsPressed") and remaining() == delay
+            for _ in range(delay - 1):
+                r.call("SysTick_Handler")
+                assert not r.byte("gScheduleDualWatch")
+            r.call("SysTick_Handler")
+            assert r.byte("gScheduleDualWatch") and remaining() == 0
+            # Dispatch the scheduled event as the inlined main loop does.
+            r.call("DualwatchAlternate")
+            assert frequency() == pair[1 - selected] and remaining() == 10
+            assert r.cpu.mem_read(ee + tx_sel, 1)[0] == selected
+            delays.append(delay)
+        print("Post-TX dual watch", pair, "A/B, fixed A/B, side B (ms)", [n * 10 for n in delays[-5:]])
+    assert all(n == 10 for n in delays), delays
+
+    # Last toggle put RX on B with A selected. B PTT must return there.
+    assert pointer("gRxVfo") == b
+    put("gRxVfoIsActive", 0, "<B")
+    ticks(1)
+    assert r.byte("gCurrentFunction") == 1
+    ticks()
+    assert pointer("gRxVfo") == b and frequency() == pair[1]
+    assert pointer("gTxVfo") == a and remaining() == 10
+
+    store(ee + dw, 0)
+    r.call("RADIO_SelectVfos")
+    put("gDualWatchCountdown_10ms", 0, "<H")
+    put("gScheduleDualWatch", 0, "<B")
+    for side in (0, 1):
+        ticks(side, main=not side)
+        assert r.byte("gCurrentFunction") == 1
+        ticks()
+        for _ in range(12):
+            r.call("SysTick_Handler")
+        assert not remaining() and not r.byte("gScheduleDualWatch")
+        assert frequency() == pair[0]
+
     print("PA interpolation passed on all seven bands, three levels, both slopes, flat and byte extrema")
     print("Three B PTT bindings, one-push, competing PTT, dual watch, RX restoration and TX restrictions passed")
     print("Real timed AFSK -> FM standby -> voice PTT -> packet RX passed on VHF and UHF")

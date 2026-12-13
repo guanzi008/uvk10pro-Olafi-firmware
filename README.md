@@ -2,13 +2,21 @@
 
 适用于带 GPS 和 Si4732 的泉盛 UV-K10 Pro，使用 8.01.10 引导程序。Olafi 提供中文界面、双 VFO、GPS 与蓝牙、后台 APRS 和短信、MDC1200、频谱、卫星跟踪、FM 广播和短波接收。可通过 USB 安装独立 App，目录中有 83 个应用，可按需使用 45 个普通槽位。
 
-[打开 Olafi Studio](https://iittu.github.io/uvk10pro-Olafi-firmware/?v=111#flash) · [v1.1.1 正式版与下载](https://github.com/iittu/uvk10pro-Olafi-firmware/releases/tag/v1.1.1) · [操作、校准备份与构建说明](docs/olafi.md)
+[打开 Olafi Studio](https://iittu.github.io/uvk10pro-Olafi-firmware/?v=112#flash) · [v1.1.2 正式版与下载](https://github.com/iittu/uvk10pro-Olafi-firmware/releases/tag/v1.1.2) · [操作、校准备份与构建说明](docs/olafi.md)
 
-## 升级到 v1.1.1
+## 升级到 v1.1.2
 
 1. 正常开机，用桌面版 Chrome 或 Edge 打开 Studio，连接 USB-C，先读取并保存本机出厂校准。
-2. 关机，按住 PTT 开机进入引导程序，选择「刷写主固件」，确认版本为 v1.1.1。写完后正常开机。
-3. 从 v1.1.0、v1.0.3、v1.0.2、v1.0.1、v1.0.0 或 v0.3.5 升级无需重刷字库。主固件升到 v1.1.1 后正常开机，在「管理已装 App」点 **更新 APRS 与导航**，安装 APRS TX 1.12、APRS Edit 1.4、APRS RX 1.6 和 GeoNav 0.6。只刷主固件会保留旧 App。上次关机停在 APRS RX 或 GeoNav 时，本版开机回主页。Studio 连接 APRS RX、GeoNav 或 APRS TX 时会让手台回主页，临时接收记录会清空。APRS TX 正在发包时会先结束本包。首次安装请先点「安装资源与所选 App」。从 v1.0.0 或更早升级时，可另外勾选 SW Radio 3.1 和 BroadcastFM 更新广播。
+2. 关机，按住 PTT 开机进入引导程序，选择「刷写主固件」，确认版本为 v1.1.2。写完后正常开机。
+3. **从 v1.1.1 升级只刷主固件即可。** 字库和全部 83 个 App 保持不变。
+
+### 双守恢复时间
+
+开启双守后，发射结束回到空闲接收状态，经过一个正常轮询周期（约 100 毫秒）就会检查另一路。A、B 同在 438 MHz 的不同频率、跨段双守、固定主发和侧键 B PTT 都适用。正在接收通话时仍保留原来的跟台逻辑。尾音消除和亚音判定可能另外耗时。
+
+### 从更早版本升级
+
+从 v1.1.0、v1.0.3、v1.0.2、v1.0.1、v1.0.0 或 v0.3.5 升级无需重刷字库。主固件升到 v1.1.2 后正常开机，在「管理已装 App」点 **更新 APRS 与导航**，安装 APRS TX 1.12、APRS Edit 1.4、APRS RX 1.6 和 GeoNav 0.6。只刷主固件会保留旧 App。上次关机停在 APRS RX 或 GeoNav 时，本版开机回主页。Studio 连接 APRS RX、GeoNav 或 APRS TX 时会让手台回主页，临时接收记录会清空。APRS TX 正在发包时会先结束本包。首次安装请先点「安装资源与所选 App」。从 v1.0.0 或更早升级时，可另外勾选 SW Radio 3.1 和 BroadcastFM 更新广播。
 
 从已装齐四个 App 的 v1.1.0 升级，只有 **APRS TX 1.12** 需要更新。页面会检查四个 App，保留有效的呼号、位置、备注和定时设置。等弹窗显示「4 个 App 已读回一致」再断开。
 
@@ -56,6 +64,7 @@
 
 | 版本 | 主要变化 |
 | --- | --- |
+| **v1.1.2** | 同段、跨段双守在发射结束恢复空闲后约 100 毫秒轮询另一路。侧键 B PTT 不再沿用旧倒计时。 |
 | **v1.1.1** | 修复 USB 分包回复可能互相覆盖的问题，Studio 对握手和读取做有限重试。主页和独立 APRS TX 1.12 减少空转，发包计时停滞时退出发射。 |
 | **v1.1.0** | GeoNav 显示每台最后一次有效位置的接收时间，左右键切换目标。重新排列顶部信息。修复开机恢复 APRS RX 后 Studio 更新超时及迟到的握手回复干扰连接。 |
 | **v1.0.3** | GeoNav 跟踪当前呼号和 SSID，导航期间继续收包。移除显示菜单的「信号表」「界面」，优化菜单索引和解码。主固件减少 768 字节。 |
