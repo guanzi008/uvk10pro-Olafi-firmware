@@ -15,6 +15,9 @@ def run(build):
             self.nor[addr:addr+size] = self.cpu.mem_read(src, size)
     r = APRSRadio(build) if olafi else APRSRadio(build, b"")
     if olafi:
+        r.cpu.mem_map(0x50000000,0x3000)
+        for gpio in (0x50000410,0x50000810):
+            r.cpu.mem_write(gpio,bytes([255]*4))
         r.cpu.mem_map(0x40000000,0x30000)  # GNSS UART and DMA
         r.hook("BK4819_WriteRegister", lambda *_: None)
         r.hook("UART_Send", lambda *_: None)

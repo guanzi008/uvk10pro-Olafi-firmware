@@ -21,10 +21,18 @@ def check(elf):
     def returning(value):
         r.cpu.reg_write(REGS[0], value)
 
+    def release_inputs():
+        for addr in (0x50000410,0x50000810):
+            r.cpu.mem_write(addr, bytes([255]*4))
+    release_inputs()
+    interrupt_pin = None
     writes, regs = [], {}
     def write(reg, value, *_):
         regs[reg] = value
         writes.append((reg, value))
+        if interrupt_pin and reg == 0x71 and sum(k==0x71 for k,_ in writes)==12:
+            gpio, pin = interrupt_pin
+            r.cpu.mem_write(gpio, struct.pack("<I", 0xffff ^ (1 << pin)))
     r.hook("BK4819_WriteRegister", write)
     r.hook("BK4819_ReadRegister", lambda reg, *_: returning(regs.get(reg, 0)))
     r.hook("KEYBOARD_GetKey", lambda *_: returning(19))
@@ -67,6 +75,29 @@ def check(elf):
             f"58={regs[0x58]:04x} 59={regs[0x59]:04x} 70={regs[0x70]:04x}")
         r.call("GENERIC_Key_PTT", 0)
         assert regs[0x59] & 0x1000 and regs[0x70] & 0x80, "PTT release did not restore RX"
+    # Interrupt the AFSK loop with an active-low input. The failed attempt
+    # leaves the deadline pending and returns to the voice channel.
+    for i, interrupt_pin in enumerate(((0x50000810,13), (0x50000410,15),
+                                       (0x50000410,14), (0x50000410,13))):
+        writes.clear()
+        put("gGlobalSysTickCounter", 4600+i*500)
+        r.call(due, 0)
+        assert sum(reg==0x71 for reg,_ in writes)==12, interrupt_pin
+        assert struct.unpack("<I",r.cpu.mem_read(r.sym["last_beacon"],4))[0]==3100
+        assert (regs[0x39]<<16|regs[0x38])==43880000 and not regs[0x70]&0x8000
+        release_inputs()
+        r.call("GENERIC_Key_PTT", 1)
+        r.call("RADIO_PrepareTX")
+        put("gFlagPrepareTX", 0, "<B")
+        assert r.byte("gCurrentFunction")==1 and regs[0x30]&4 and not regs[0x50]&0x8000
+        r.call("GENERIC_Key_PTT", 0)
+    interrupt_pin = None
+    writes.clear()
+    put("gGlobalSysTickCounter", 6600)
+    r.call(due,0)
+    assert sum(reg==0x71 for reg,_ in writes)>50
+    assert bytes(r.cpu.mem_read(r.sym["profile"],36))==data
+    print("Interrupted packet at tone 12 on PTT and all three sides, restored voice and retried")
     # Drive the actual panel debounce and dispatch on three physical inputs.
     # Only the matrix scan and PTT GPIO are simulated.
     fields = ["offsetof(__typeof__(gEeprom), " + f + ")" for f in

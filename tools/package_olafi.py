@@ -19,7 +19,8 @@ BUILD = ROOT / "build/Olafi"
 DEFAULT = ["olafi_sms", "olafi_mdc", "olafi_sat", "fm", "siradio"]
 LABELS = {"olafi_sms": "Olafi 短信", "olafi_mdc": "MDC1200 信令",
           "olafi_passes": "过境表跟踪", "olafi_sat": "多星 TLE 与方位图", "fm": "BroadcastFM 调频广播",
-          "siradio": "SW Radio 3.0 · Si4732 短波"}
+          "aprsrx": "APRS RX 1.3 · 收包与位置", "geonav": "GeoNav · 方位与距离",
+          "siradio": "SW Radio 3.1 · Si4732 短波"}
 
 
 def git(*args):
@@ -132,7 +133,7 @@ def package(output, screenshot):
         if path.suffix in {".html", ".css", ".js"}:
             shutil.copyfile(path, output / path.name)
     shutil.copyfile(screenshot, output / "olafi-screen.png")
-    for name in ("olafi-categories.png", "olafi-aprs-timer.png", "olafi-aprs-position.png",
+    for name in ("olafi-categories.png", "olafi-beacon.png", "geo-fix.png", "olafi-aprs-timer.png", "olafi-aprs-position.png",
                  "olafi-receive.png", "olafi-transmit.png", "olafi-vfo-indicators.png", "olafi-position-menu.png", "olafi-gps-details.png", "olafi-ime-readings.png", "olafi-spectrum.png", "olafi-fm.png", "olafi-sw.png", "olafi-satellite.png"):
         shutil.copyfile(screenshot.parent / name, output / name)
     image = BUILD / "f4hwn.k10.bin"
@@ -142,7 +143,7 @@ def package(output, screenshot):
         raise ValueError("Invalid K10 vector table or image size")
     labelled = BUILD / "Olafi-K10-Pro.bin"
     shutil.copyfile(image, labelled)
-    manifest = {"target": "UV-K10 Pro GPS + SW", "version": "v1.0.0", "bundle": "Olafi-K10-Pro.zip",
+    manifest = {"target": "UV-K10 Pro GPS + SW", "version": "v1.0.1", "bundle": "Olafi-K10-Pro.zip",
                 "commit": git("rev-parse", "HEAD"), "firmware": artifact(labelled, output),
                 "lcd": artifact(BUILD / "OlafiLCD.bin", output), "defaultApps": DEFAULT, "beam": True, "apps": []}
     for info in result:

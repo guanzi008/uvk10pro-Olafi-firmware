@@ -222,7 +222,7 @@ def check(build, catalogue):
     assert screen.nor[base+64:base+79] == saved
     stub("app_cfg_load",lambda addr,n,*_: cpu.mem_write(addr,saved))
     labels.clear()
-    keys.extend(taps([0,15,0,14])+[19]*22+[13,19])
+    keys.extend(taps([0,0,0,14])+[19]*22+[13,19])
     run("siradio")
     assert {cmd[1] for cmd in commands if cmd[0]==1}=={0x11,0x31}
     assert {cmd[1] for cmd in commands if cmd[0]==0x40}>={0x40,0x80}
@@ -237,6 +237,10 @@ def check(build, catalogue):
     run("siradio")
     assert am_tunes()==[9650,150,30000,150], am_tunes()
     assert "SCAN <" in labels
+    commands.clear()
+    keys.extend(taps([0,15,15,13])+[19])
+    run("siradio")
+    assert [cmd[1] for cmd in commands if cmd[0]==0x40] == [1,0x40,0x80,0x40]
     # Persistent faults stop cleanly, never tune on failed identification.
     # A failed boot can be retried via MENU and does not consume EXIT.
     for fault in ("POWER","GET REV","PATCH","SETUP","TUNE","transient"):

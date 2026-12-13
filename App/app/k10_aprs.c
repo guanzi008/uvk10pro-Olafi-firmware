@@ -41,7 +41,7 @@ static struct profile profile;
 static const uint8_t minutes[] = {0, 1, 5, 10, 30};
 static uint32_t last_beacon, last_attempt;
 
-bool K10_APRS_TimerEnabled(void) { return profile.seconds != 0; }
+uint32_t K10_APRS_BeaconFrequency(void) { return profile.seconds ? profile.frequency : 0; }
 bool K10_APRS_NeedsGPS(void) { return profile.seconds && !profile.saved; }
 
 static void load_profile(void)
@@ -79,7 +79,19 @@ static void save_profile(void)
     PY25Q16_WriteBuffer(PROFILE_ADDR, &profile, sizeof(profile), false);
 }
 
-static const char *transmit(const uint8_t *frame, unsigned len)
+/* Yield to voice during both settling delays. A cancelled attempt must
+ * restore the caller's VFO and must not advance last_beacon. */
+static bool settle(unsigned ms, bool automatic)
+{
+    do {
+        if (automatic && KEYBOARD_K10TxKeyDown()) return false;
+        SYSTEM_DelayMs(5);
+        ms -= 5;
+    } while (ms);
+    return true;
+}
+
+static const char *transmit(const uint8_t *frame, unsigned len, bool automatic)
 {
 #ifndef ENABLE_K10_TX
     return LCD_STR("TX disabled", "发射禁用");
@@ -89,7 +101,7 @@ static const char *transmit(const uint8_t *frame, unsigned len)
     BATTERY_Sample(false);
     ADC1->SQR3 = ranks;
     ADC1->SMPR3 = sampling;
-    if (gTxVfo->Modulation != MODULATION_FM || TX_freq_check(gTxVfo->pTX->Frequency) ||
+    if ((automatic && KEYBOARD_K10TxKeyDown()) || gTxVfo->Modulation != MODULATION_FM || TX_freq_check(gTxVfo->pTX->Frequency) ||
         SerialConfigInProgress() || !gBatteryDisplayLevel || gBatteryDisplayLevel > 6 ||
         (gTxVfo->BUSY_CHANNEL_LOCK && (BK4819_ReadRegister(BK4819_REG_0C) & 2)))
         return LCD_STR("TX denied", "发射受限");
@@ -99,11 +111,15 @@ static const char *transmit(const uint8_t *frame, unsigned len)
     RADIO_SetTxParameters();
     BK4819_WriteRegister(BK4819_REG_51, 0);
     BK4819_TransmitTone(false, 1200);
-    SYSTEM_DelayMs(50);
+    bool cancelled = !settle(50, automatic);
     uint32_t deadline = SCHEDULER_Cycles();
     uint16_t tone, last = 0;
     const uint32_t cycles_per_bit = SystemCoreClock / 1200;
-    while ((tone = aprs_modulator_step(&tx))) {
+    while (!cancelled && (tone = aprs_modulator_step(&tx))) {
+        if (automatic && KEYBOARD_K10TxKeyDown()) {
+            cancelled = true;
+            break;
+        }
         if (tone != last)
             BK4819_WriteRegister(BK4819_REG_71, tone);
         last = tone;
@@ -114,11 +130,11 @@ static const char *transmit(const uint8_t *frame, unsigned len)
     BK4819_EnterTxMute();
     BK4819_ToggleGpioOut(BK4819_GPIO1_PIN29_PA_ENABLE, false);
     BK4819_WriteRegister(BK4819_REG_70, 0);  /* release the AFSK tone generator */
-    return NULL; /* Success. The caller owns the periodic deadline. */
+    return cancelled ? LCD_STR("Listening", "接收中") : NULL;
 #endif
 }
 
-static const char *send_position(const struct profile *p)
+static const char *send_position(const struct profile *p, bool automatic)
 {
     char lat[9], lon[10];
     int32_t la, lo;
@@ -133,7 +149,7 @@ static const char *send_position(const struct profile *p)
         return LCD_STR("No valid position", "位置无效");
     uint8_t frame[38];
     aprs_position_frame(frame, p->call, lat, lon);
-    return transmit(frame, sizeof(frame));
+    return transmit(frame, sizeof(frame), automatic);
 }
 
 static bool panel_idle(void)
@@ -183,10 +199,9 @@ static const char *beacon_due(bool in_page)
     RADIO_ConfigureSquelchAndOutputPower(&packet);
     gRxVfo = gTxVfo = gCurrentVfo = &packet;
     RADIO_SetupRegisters(false);
-    SYSTEM_DelayMs(80);
     const char *status = NULL;
-    if (!(BK4819_ReadRegister(BK4819_REG_0C) & 2) && panel_idle()) {
-        status = send_position(&profile);
+    if (settle(80, true) && !(BK4819_ReadRegister(BK4819_REG_0C) & 2) && panel_idle()) {
+        status = send_position(&profile, true);
         if (!status) {
             last_beacon = SCHEDULER_GetTick10ms();
             status = LCD_STR("Packet sent", "已发送");
@@ -476,7 +491,7 @@ static const char *send_message(const struct profile *p)
         return LCD_STR("Listening", "接收中");
     uint8_t frame[96]; /* 16 header + 11 addressee + 67 text + 2 FCS */
     unsigned len = aprs_message_frame(frame, p->call, to, text);
-    return len ? transmit(frame, len) : LCD_STR("Invalid address", "地址无效");
+    return len ? transmit(frame, len, false) : LCD_STR("Invalid address", "地址无效");
 }
 
 void K10_APRS_Page(void)
@@ -549,7 +564,7 @@ void K10_APRS_Page(void)
             if (key == KEY_5) status = edit_interval();
             if (key == KEY_6) status = save_current_position();
             if (key == KEY_PTT)
-                status = send_position(&profile);
+                status = send_position(&profile, false);
             if (!status) {
                 status = LCD_STR("Packet sent", "已发送");
                 RADIO_SetupRegisters(true);

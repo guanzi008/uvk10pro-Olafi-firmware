@@ -1,7 +1,7 @@
 # APRS RX: on-radio APRS receiver (work in progress)
 
 Goal: an overlay app that receives APRS (AX.25 UI frames, Bell 202 AFSK 1200
-bauds) on the UV-K1 / UV-K5 v3 and keeps the last five frames, shown one at a time.
+bauds) on the UV-K1 / UV-K5 v3 and keeps up to five frames, shown one at a time.
 
 Status:
 
@@ -40,8 +40,7 @@ back-to-back flags) or a frame whose first bytes look like a callsign (busy
 ~4 % of the time on noise, in the model), and after 3 s of busy at the latest.
 The screen is redrawn after a new frame, a key, or every 5 s.
 
-The RAM history holds five frames, newest first; a new frame replaces the
-oldest when the history is full. The screen shows one frame at a time: its
+Version 1.3 keeps up to five frames, newest first. Long frames can evict older entries sooner. The screen shows one frame at a time: its
 callsign in the large bold font, fixed on line 0, and its body scrolled under it
 (y = 8 to 30). At the right of the callsign, once several frames are kept, a capsule
 tells which frame is shown: `2/5`, the second newest of five kept (`1` is the
@@ -68,7 +67,7 @@ Keys (UV-K5 and UV-K1):
 | UP/DOWN (pressed again at the first / last row) | Show the newer / older frame, from its first row |
 | * | Normal / compact view, saved, returns to the first row of the frame shown. The callsign stays large and bold on line 0. Body rows use the normal font (18 characters) or 3x5 font (32 characters), continuous 1 px scrolling |
 | 1 | Speaker on/off, saved (v0.8; off by default), gated by the squelch (v0.11); FoxHunt's speaker icon in the status bar while on |
-| 2 | Clear all five frames and the counters |
+| 2 | Clear all stored frames and the counters |
 | MENU | Open the Mic-E or uncompressed position of the frame shown in GeoNav. Ambiguous (Mic-E shows its hidden digits as `?`), compressed and 0/0 (no GPS fix) positions are ignored. `EXIT` in GeoNav returns to APRS RX with an empty history. Mic-E altitude is forwarded when present |
 | EXIT | Quit |
 
@@ -77,12 +76,11 @@ The receive path is the firmware's own (STD: 300 Hz high-pass, de-emphasis,
 EPIRB 406); every on-air decode was made in STD and the model shows no gain
 for RAW, so v0.4 dropped it to fit the 4 KiB overlay.
 
-The five frame buffers and their rotating pointers live on `app_main`'s stack;
-the demodulator state lives in `listen`. Frames are copied only once on receipt;
-rotation moves pointers, not payloads. Buffers and pointers take 1690 bytes on
-the MCU, 1360 bytes more than the former 330-byte buffer (676 more than three
-frames), excluding compiler
-stack alignment and spill slots. The 4 KiB overlay also holds `.bss`. The screen
+The 768-byte history ring in app_main holds halfword-aligned, variable-length
+records including the length and RSSI. Each frame is copied once. On wrap,
+overlapping records and all older frames are discarded. Five pointers and
+the ring use 788 bytes on the MCU, saving 902 bytes for the decoder, the
+resident menu and GeoNav handoff. The 4 KiB overlay also holds `.bss`. The screen
 texts, symbol bitmaps and the two cos tables are assets. The display loads a
 252-byte block containing 36 bytes of UI labels, 88 bytes of Mic-E messages and
 the 128-byte Mic-E lookup. Compared with the original label-only read, this adds

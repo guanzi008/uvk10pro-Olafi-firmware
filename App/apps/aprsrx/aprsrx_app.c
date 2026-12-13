@@ -16,7 +16,7 @@
 
 /*
  * APRS RX - receives APRS (AX.25 UI frames, Bell 202 AFSK 1200 bauds) in
- * software and keeps the last five frames, shown one at a time: source,
+ * software and keeps up to five frames, shown one at a time: source,
  * destination and path, the info field. Tune the VFO (FM; 144.800 MHz, or 433.650 MHz for the Flipper Zero
  * bench files of test/flipper_aprs.py), then launch.
  *
@@ -81,11 +81,12 @@
 #define FRAME_MIN   18u    /* 2 addresses + control + PID + FCS              */
 #define FCS_GOOD    0xF0B8u
 #define HISTORY     5u
+#define HISTORY_BYTES 768u
 
 typedef struct {
     uint16_t len;
     int16_t rssi;
-    uint8_t buf[FRAME_MAX];
+    uint8_t buf[];
 } frame_t;
 
 /* the front end shared by the slicers */
@@ -146,6 +147,7 @@ static struct {
     char *text;                        /* formatting buffer (app_main's stack)    */
     frame_t **history;                 /* newest first; buffers live on app_main's stack */
     geonav_handoff_t *target;          /* position for the frame shown, on app_main's stack */
+    uint8_t *arena;                    /* history packet storage */
     uint32_t tFrame;                   /* ticks_ms of the last frame              */
 } g;
 #define str g.text
@@ -227,13 +229,27 @@ static void accept(const sl_t *m){
     frame_t *f=g.history[0];
     if(!(g.count && n==f->len && f->buf[n-1]==m->buf[n-1] && f->buf[n-2]==m->buf[n-2]
          && t-g.tFrame<DUP_MS)){
-        f=g.history[HISTORY-1u];
-        for(unsigned k=HISTORY-1u;k;k--) g.history[k]=g.history[k-1u];
+        /* The menu and decoder share a 16 KiB MCU. Append into a bounded
+         * halfword-aligned ring instead of reserving five maximum packets.
+         * Drop overlapping frames and all older entries, never truncate a valid frame. */
+        uint8_t *pool=g.arena;
+        unsigned off=g.count ? (unsigned)((uint8_t *)f-pool)+sizeof(*f)+((f->len+1u)&~1u) : 0;
+        unsigned size=sizeof(*f)+n;
+        if(off+size>HISTORY_BYTES) off=0;
+        f=(frame_t *)(pool+off);
+        unsigned keep=0;
+        while(keep<g.count && keep<HISTORY-1u){
+            frame_t *old=g.history[keep];
+            unsigned pos=(unsigned)((uint8_t *)old-pool);
+            if(pos<off+size && off<pos+sizeof(*old)+old->len) break;
+            keep++;
+        }
+        g.count=keep+1;
+        while(keep){ g.history[keep]=g.history[keep-1u]; keep--; }
         g.history[0]=f;
         memcpy(f->buf,m->buf,n);
         f->len=n;
         f->rssi=A->rssi_dbm();              /* capture while the carrier is still up */
-        if(g.count<HISTORY) g.count++;
         g.nOk++;                           /* wraps after 65535: five digits in its capsule */
         g.cur=0;                           /* show it, from its first row */
         g.top=0;
@@ -668,7 +684,7 @@ static void handleKeys(void){
     else if(key==APP_KEY_STAR){ g.cw^=CW_COMPACT; g.top=0; }   /* the view */
     else if(key==APP_KEY_MENU && (g.target->flags&GEONAV_HAS_POS) &&
             A->handoff(GEONAV_APP_NAME,g.target,sizeof *g.target)) g.running=false;
-    A->cfg_save(&g.cw,2);        /* staged after each key: kept across a switch-off */
+    if(key==APP_KEY_1 || key==APP_KEY_STAR) A->cfg_save(&g.cw,2);
 }
 
 /* ---- keys and screen, between frames ---- */
@@ -689,7 +705,7 @@ static void house(void){
 }
 
 /* ---- the receiver: PA4 at 9.6 kHz, continuously, until EXIT ---- */
-/* Keep decoder stack offsets independent of the five history buffers. */
+/* Keep decoder stack offsets independent of the history arena. */
 __attribute__((noinline))
 static void listen(void){
     const app_api_t *A=g.A;
@@ -734,10 +750,11 @@ static void listen(void){
 
 __attribute__((section(".text.entry"),used))
 void app_main(const app_api_t *api){
-    frame_t frames[HISTORY];    /* on the stack: the 4 KiB overlay also holds .bss */
+    uint8_t arena[HISTORY_BYTES] __attribute__((aligned(2)));
     frame_t *history[HISTORY];
     geonav_handoff_t target;
-    for(unsigned k=0;k<HISTORY;k++) history[k]=&frames[k];
+    g.arena=arena;
+    history[0]=(frame_t *)arena;
     char text[34];
     g.A=api;
     g.text=text;

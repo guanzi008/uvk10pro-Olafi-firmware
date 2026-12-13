@@ -217,6 +217,14 @@ static inline void k10_col_low(unsigned int c)
     }
 }
 
+/* Between scans all columns are high. Sample the direct PTT and all
+ * three side keys without a debounced matrix scan in the AFSK bit loop. */
+bool KEYBOARD_K10TxKeyDown(void)
+{
+    const unsigned sides = LL_GPIO_PIN_15 | LL_GPIO_PIN_14 | LL_GPIO_PIN_13;
+    return GPIO_IsPttPressed() || (~LL_GPIO_ReadInputPort(GPIOB) & sides);
+}
+
 /* rows as 5 bits, 1 = pressed: bit0 PB15, bit1 PB14, bit2 PB13, bit3 PB12, bit4 PA8 */
 static inline uint32_t read_rows()
 {

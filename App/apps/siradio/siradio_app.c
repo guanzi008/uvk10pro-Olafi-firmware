@@ -204,7 +204,7 @@ static void onKey(uint8_t k)
 {
     if (!g.rx.ok) {
         if (k == APP_KEY_MENU) powerUp();
-        if (k == APP_KEY_0) mode(isSsb() ? M_AM : M_LSB);
+        if (k == APP_KEY_0) mode(g.c.mode == M_USB ? M_AM : g.c.mode + 1u);
         if (k == APP_KEY_EXIT) g.running = false;
         return;
     }
@@ -254,7 +254,7 @@ static void onKey(uint8_t k)
             int b=g.rx.bfo+(k==APP_KEY_SIDE1?10:-10);
             if (b>=-32000 && b<=32000) { g.rx.bfo=b; tune(); }
         } break;
-    case APP_KEY_0: mode(isSsb() ? M_AM : M_LSB); break;
+    case APP_KEY_0: mode(g.c.mode == M_USB ? M_AM : g.c.mode + 1u); break;
     case APP_KEY_F: if (isSsb()) mode(g.c.mode==M_LSB?M_USB:M_LSB); break;
     case APP_KEY_EXIT: g.running=false; break;
     }

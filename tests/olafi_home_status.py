@@ -81,6 +81,28 @@ def check(build):
     middle = 4*128
     figures = build / "screens"
     figures.mkdir(exist_ok=True)
+    beacon_labels = []
+    def capture(cpu, address, size, data):
+        if cpu.reg_read(REGS[2]) == 25:
+            beacon_labels.append(bytes(cpu.mem_read(cpu.reg_read(REGS[0]),22)).split(bytes(1))[0])
+    addr = r.sym["GUI_DisplaySmallest"] & ~1
+    watch = cpu.hook_add(UC_HOOK_CODE, capture, begin=addr, end=addr)
+    for freq, label in [(14550000,b"APRS A 145.50000"), (43880000,b"APRS B 438.80000"),
+                        (14464375,b"APRS 144.64375")]:
+        cpu.mem_write(r.sym["profile"]+30, struct.pack("<HI", 5, freq))
+        beacon_labels.clear()
+        r.call("UI_DisplayMain")
+        assert label in beacon_labels, beacon_labels
+        if freq==43880000:
+            png(figures/"olafi-beacon.png",r.frame())
+    r.call("RADIO_InitInfo",ee+vfo+size,1,14550000)
+    cpu.mem_write(r.sym["profile"]+30, struct.pack("<HI", 5, 14550000))
+    beacon_labels.clear()
+    r.call("UI_DisplayMain")
+    assert b"APRS AB 145.50000" in beacon_labels
+    r.call("RADIO_InitInfo",ee+vfo+size,1,43880000)
+    cpu.mem_write(r.sym["profile"]+30, bytes(6))
+    cpu.hook_del(watch)
     # S0, S1..S9, then +10..+40. Include thresholds on both sides and saturation.
     for v in (0, 1):
         cpu.mem_write(ee+rx, bytes([v]))

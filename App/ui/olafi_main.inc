@@ -197,21 +197,28 @@ static void olafi_draw_main(void)
     } else if (gScanStateDir != SCAN_OFF) {
         ZH_DrawSmall(LCD_STR("Scanning", "扫描"), 0, 127, 24, 7);
     } else {
+        const uint32_t beacon = K10_APRS_BeaconFrequency();
         for (unsigned v = 0; v < 2; ++v) {
             if (gK10VfoRssi[v] > -200)
                 sprintf(text, "%c%d", 'A' + v, gK10VfoRssi[v]);
             else
                 sprintf(text, "%c---", 'A' + v);
-            GUI_DisplaySmallest(text, v ? 40 : 2, 25, false, true);
+            GUI_DisplaySmallest(text, beacon ? v * 20 : (v ? 40 : 2), 25, false, true);
         }
         if (K10_Clock_Utc()) {
             k10_tm_t local;
             K10_Clock_Split(K10_Clock_Local(), &local);
             sprintf(text, "%02u:%02u", local.hour, local.min);
-            GUI_DisplaySmallest(text, 106, 25, false, true);
+            GUI_DisplaySmallest(text, beacon ? 108 : 106, 25, false, true);
         }
-        if (K10_APRS_TimerEnabled())
-            GUI_DisplaySmallest("APRS", 77, 25, false, true);
+        if (beacon) {
+            /* A/B are live TX-frequency matches, never the source of the timer. */
+            bool a = gEeprom.VfoInfo[0].pTX->Frequency == beacon;
+            bool b = gEeprom.VfoInfo[1].pTX->Frequency == beacon;
+            int end = sprintf(text, "APRS %s", a ? (b ? "AB " : "A ") : (b ? "B " : ""));
+            olafi_format_mhz(text + end, beacon);
+            GUI_DisplaySmallest(text, 40, 25, false, true);
+        }
     }
     ST7565_BlitFullScreen();
 }
