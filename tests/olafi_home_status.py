@@ -368,6 +368,7 @@ def check(build):
     slot(0,"SMS"); slot(13,"MDC"); slot(3,"Pending",False); slot(45,"K10Font")
     r.call("APP_NotifySlotChanged")
     expect("2 个")
+    png(figures/"olafi-apps.png", r.frame())
     assert r.call("APP_MenuScanSlots", SCRATCH) == 2 and cpu.mem_read(SCRATCH,2) == bytes([0,13])
     pos = 0x1a2000 + 13*8192
     r.nor[pos:pos+64] = bytes([255])*64

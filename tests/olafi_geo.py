@@ -57,8 +57,14 @@ def setup(build, apps, audio=None):
     return r, cpu, word, stub, dest
 
 
+def sample_battery(r):
+    r.set_byte("gBatteryDisplayLevel", 4)
+    r.cpu.mem_write(r.sym["gBatteryVoltageAverage"], struct.pack("<H", 785))
+
+
 def check(build, fix):
     r,cpu,word,stub,dest = setup(build,("aprsrx","geonav"))
+    sample_battery(r)
     now = 100
     stub("app_ticks_ms", lambda: now)
     live = fix == "fix"
@@ -146,6 +152,8 @@ def check(build, fix):
         assert cpu.reg_read(UC_ARM_REG_PC) == RETURN and cpu.reg_read(REGS[0]) == 0
         assert launches == [0,1,0,1,0], launches
         assert screens[0]==screens[1]==screens[2]
+        if fix=="fix":
+            png(build/"screens"/"olafi-aprs-rx.png",screens[0])
         assert len(messages)==4 and len(set(messages))==1 and messages[0].startswith(b"TEST01")
         assert struct.unpack_from("<ii",messages[0],12)==(31*360000+1382*60,121*360000+2842*60)
         assert low-r.sym["_ebss"] >= 384, "insufficient IRQ headroom"
@@ -228,6 +236,7 @@ def tracking(build):
     from collections import deque
     audio=deque()
     r,cpu,word,stub,dest=setup(build,("aprsrx","geonav"),audio)
+    sample_battery(r)
     now=100
     stub("app_ticks_ms",lambda:now)
     stub("app_rssi_dbm",lambda:0xffffffa0)

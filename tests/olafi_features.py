@@ -44,7 +44,7 @@ def check(build, catalogue):
     stub("BK4819_WriteRegister", lambda reg,v,*_: registers.update({reg:v}))
     for index in range(12):
         inverted=bool(index%2)
-        msg = ("收件11" if index == 11 else "FROM%02d" % index).encode("gb2312")
+        msg = ("已到山顶，信号良好" if index == 11 else "FROM%02d" % index).encode("gb2312")
         frame=b"MS"+msg.ljust(30,b"\0")+b"ID0"+bytes(16)+b"#"
         fifo.extend(v^(65535 if inverted else 0) for v in struct.unpack("<26H",frame))
         irq.extend([2]+[4096]*24+[8192])
@@ -52,7 +52,7 @@ def check(build, catalogue):
         assert not irq and not fifo
     mailbox=bytes(cpu.mem_read(screen.sym["gOlafiMailbox"],323))
     assert mailbox[-3:]==bytes((2,10,10))
-    assert mailbox[32:39]=="<收件11".encode("gb2312")
+    assert mailbox[32:64].startswith("<已到山顶，信号良好".encode("gb2312"))
 
     # Enter through the panel, visit every public category, then launch Apps.
     apps, key, tools, all_items, service, back = layout(build, [
@@ -105,7 +105,11 @@ def check(build, catalogue):
     keys=[]
     assets=catalogue
     screen.sym["app_get_key"]=struct.unpack("<I",cpu.mem_read(screen.sym["app_api"]+44,4))[0]
-    stub("app_get_key",lambda *_: keys.pop(0))
+    def get_key(*_):
+        if keys == [13,19,13] and "已到山顶，信号良好" in labels:
+            png(build/"screens"/"olafi-sms.png",screen.frame())
+        return keys.pop(0)
+    stub("app_get_key",get_key)
     clock=[100]
     stub("app_ticks_ms",lambda *_: clock[0])
     def run(app):
@@ -120,7 +124,7 @@ def check(build, catalogue):
 
     keys.extend([19,13,19,13])  # history -> welcome -> exit
     run("olafi_sms")
-    assert "收件11" in labels and screen.byte("gOlafiMailbox") == ord("<")
+    assert "已到山顶，信号良好" in labels and screen.byte("gOlafiMailbox") == ord("<")
     assert cpu.mem_read(screen.sym["gOlafiMailbox"]+322,1)[0]==0
 
     # Enter the SMS composer, select the second reading on 26 (ao), commit
